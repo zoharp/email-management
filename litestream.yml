@@ -1,0 +1,14 @@
+# Continuous backup of the SQLite file off the Fly volume (opt-in: only when BUCKET_NAME is set).
+# ONE WRITER ONLY: keep a single Fly machine.
+dbs:
+  - path: /data/mail.db
+    replicas:
+      - type: s3
+        bucket: $BUCKET_NAME
+        endpoint: $AWS_ENDPOINT_URL_S3
+        region: auto
+        path: orcanos-mail
+        access-key-id: $AWS_ACCESS_KEY_ID
+        secret-access-key: $AWS_SECRET_ACCESS_KEY
+        snapshot-interval: 6h
+        retention: 72h

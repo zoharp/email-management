@@ -1,0 +1,17 @@
+[
+  {
+    "version": "0.1.0",
+    "date": "2026-11-28",
+    "title": "First working version",
+    "notes": [
+      "Review of today's Inbox: one row per conversation, suggested action with reason, approve-before-run preview.",
+      "Read-only scan of a full year of mail. Junk, newsletters and repeated notifications are skipped; the latest is kept.",
+      "Insights: overlooked requests, waiting on them, long and split conversations, people behaviour, your own habits with tips.",
+      "Customers and people built from your mail, with history by year, VIP marking and notes.",
+      "Playbook: sender rules, tone and style, spam, important people. Export to Markdown.",
+      "Search across all synced mail with filters.",
+      "Safety: fake Gmail by default, read-only first connection, live changes off by default, never sends email.",
+      "Works on phones."
+    ]
+  }
+]

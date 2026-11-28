@@ -1,0 +1,14 @@
+# Private data - never commit (D11, D12)
+design/NOVEMBER_2026_REVIEW.md
+backend/data/
+backend/secrets/
+*.db
+*.db-*
+.env
+# Build / tooling
+__pycache__/
+.venv/
+node_modules/
+frontend/dist/
+frontend/e2e/shots/
+.pytest_cache/
