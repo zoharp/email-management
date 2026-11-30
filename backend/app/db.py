@@ -10,13 +10,32 @@ def db_path() -> str:
     return os.getenv("MAIL_DB", str(Path(__file__).resolve().parents[1] / "data" / "mail.db"))
 
 
+class Conn(sqlite3.Connection):
+    """sqlite3 connection that can carry flags (`vec`: sqlite-vec loaded, search by meaning possible)."""
+    vec = False
+
+
+def _load_vec(con) -> bool:
+    try:
+        import sqlite_vec
+        con.enable_load_extension(True)
+        sqlite_vec.load(con)
+        con.enable_load_extension(False)
+        return True
+    except Exception:  # noqa: BLE001 — no extension: keyword search only
+        return False
+
+
 def connect(path: str | None = None) -> sqlite3.Connection:
     path = path or db_path()
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, check_same_thread=False, isolation_level=None)  # autocommit; explicit BEGIN for txns
+    con = sqlite3.connect(path, check_same_thread=False, isolation_level=None, factory=Conn,
+                          cached_statements=0)  # autocommit; explicit BEGIN
+    con.vec = _load_vec(con)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA foreign_keys = ON")
+    con.execute("PRAGMA busy_timeout = 15000")   # the background refresh writes while the app reads/writes
     if path != ":memory:":
         con.execute("PRAGMA journal_mode = WAL")
     migrate(con)

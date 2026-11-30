@@ -41,3 +41,16 @@ def test_relearn_keeps_history_and_fallback_works(env):
 
 def test_unknown_topic(env):
     assert topics.learn(env.con, env.uid, env.mid, "zzqx nothing", use_ai=False)["ok"] is False
+
+
+def test_topic_without_words_connects_nothing(env):
+    """No words: the name is NOT used as search words — the topic starts empty (user, 2026-11-29)."""
+    r = topics.learn(env.con, env.uid, env.mid, "Meridian validation", "", use_ai=False)
+    assert r["ok"] and r["topic"]["query"] == ""
+    assert topics.topic_rows(env.con, env.mid, r["topic"]) == []
+    # Removing the words later drops every word match, and a hand-added conversation alone stays.
+    r = topics.learn(env.con, env.uid, env.mid, "Meridian validation", "validation", use_ai=False)
+    assert topics.topic_rows(env.con, env.mid, r["topic"])
+    env.con.execute("UPDATE topics SET query='' WHERE id=?", (r["topic"]["id"],))
+    t = dict(env.con.execute("SELECT * FROM topics WHERE id=?", (r["topic"]["id"],)).fetchone())
+    assert topics.topic_rows(env.con, env.mid, t) == []

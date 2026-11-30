@@ -17,8 +17,9 @@ DEFAULT_PAGES = [
      "# Spam and noise\n\nNewsletters I never open, vendor promotions, tool digests. Add exact senders or domains "
      "under Sender rules with treatment *junk*. Anything from a customer, prospect or lead is never junk.\n"),
     ("people", "Important people", "people",
-     "# Important people\n\nMark people as VIP on the People screen. VIP mail is never treated as junk and ranks first "
-     "in Overlooked and Review. Add a note on how to deal with each one.\n"),
+     "# Important people\n\nPlaybook → VIP rules marks people VIP by itself (everyone at customer companies, one company, "
+     "a domain, a role, people you write to often); you can also mark someone on the People screen. VIP mail is never "
+     "treated as junk and ranks first in Overlooked and Review. Add a note on how to deal with each one.\n"),
 ]
 
 

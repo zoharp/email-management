@@ -33,17 +33,25 @@ def html_to_text(h: str) -> str:
     return "\n".join(_WS.sub(" ", l).strip() for l in t.splitlines() if l.strip())
 
 
-def strip_quoted(text: str) -> str:
-    """Drop the quoted reply history ("On ... wrote:" and '>' lines) so analysis sees only the new text."""
-    out = []
-    for line in text.splitlines():
+def split_quoted(text: str) -> tuple[str, str]:
+    """(new text, quoted / forwarded history). The history is kept apart: analysis sees only the new text."""
+    out, old = [], []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         s = line.strip()
         if s.startswith(">"):
+            old.append(re.sub(r"^(\s*>)+ ?", "", line))
             continue
         if re.match(r"^(On .{5,200} wrote:|-----\s*Original Message\s*-----|From: .+@.+)$", s):
+            old += [re.sub(r"^(\s*>)+ ?", "", x) for x in lines[i:]]
             break
         out.append(line)
-    return "\n".join(out).strip()
+    return "\n".join(out).strip(), "\n".join(old).strip()
+
+
+def strip_quoted(text: str) -> str:
+    """Drop the quoted reply history ("On ... wrote:" and '>' lines) so analysis sees only the new text."""
+    return split_quoted(text)[0]
 
 
 def parse_message(m: dict) -> dict:
@@ -57,6 +65,7 @@ def parse_message(m: dict) -> dict:
         body = html_to_text("\n".join(parts["html"]))
     else:
         body = ""
+    new_text, quoted = split_quoted(body)
     from_name, from_email = parseaddr(headers.get("from", ""))
     return {
         "gmail_message_id": m["id"],
@@ -70,7 +79,8 @@ def parse_message(m: dict) -> dict:
         "reply_to": parseaddr(headers.get("reply-to", ""))[1].lower() or None,
         "subject": headers.get("subject", ""),
         "snippet": html.unescape(m.get("snippet", "")),
-        "body_text": strip_quoted(body)[:20000],
+        "body_text": new_text[:20000],
+        "quoted_text": quoted[:60000],
         "rfc_message_id": headers.get("message-id"),
         "in_reply_to": headers.get("in-reply-to"),
         "list_unsubscribe": bool(headers.get("list-unsubscribe")),

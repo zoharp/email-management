@@ -30,6 +30,26 @@ def is_bulk(m: dict) -> bool:
     return bool(m.get("list_unsubscribe") or m.get("list_id") or m.get("precedence") in ("bulk", "list", "junk"))
 
 
+AUTO_SENDER = re.compile(r"^(no[-_.]?reply|do[-_.]?not[-_.]?reply)", re.I)
+UNSUBSCRIBE = re.compile(r"\bunsubscribe\b(?! from this group)|\bopt[- ]out of (these|future)|manage (your )?(email )?preferences|"
+                         r"הסר(ה|ת)? מרשימת", re.I)
+NEWSLETTER_WORDS = 150
+
+
+def machine_mail(from_email, reply_to, text, bulk) -> str | None:
+    """'newsletter' (long, no-reply sender, unsubscribe footer) | 'auto' (other mail sent by a machine) | None (a person).
+    For mail with no bulk headers, or kept because its Reply-To is another domain. A no-reply sender with a Reply-To and
+    no unsubscribe footer is a website form carrying a lead's address: a person."""
+    local = (from_email or "").split("@", 1)[0]
+    auto = bool(AUTO_SENDER.match(local))
+    unsub = bool(UNSUBSCRIBE.search(text or ""))
+    if auto and unsub and len((text or "").split()) >= NEWSLETTER_WORDS:
+        return "newsletter"
+    if unsub and (bulk or auto) or auto and not reply_to:
+        return "auto"
+    return None
+
+
 def classify_thread(msgs: list[dict], org_kind_of, rule_for=None) -> str | None:
     """msgs: parsed messages with 'direction'. org_kind_of(email) -> kind or None.
     rule_for(msg) -> Playbook sender-rule treatment or None; the user's rules win over the heuristics below.
@@ -43,7 +63,7 @@ def classify_thread(msgs: list[dict], org_kind_of, rule_for=None) -> str | None:
         treatments = {rule_for(m) for m in msgs if m["direction"] == "in"} - {None}
         if treatments & {"keep", "important"}:
             return None
-        if "junk" in treatments and not any(m["direction"] == "out" for m in msgs):
+        if treatments & {"junk", "trash"} and not any(m["direction"] == "out" for m in msgs):
             return "rule_junk"
     if any(m["direction"] == "out" for m in msgs):
         return None

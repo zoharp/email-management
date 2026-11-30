@@ -5,14 +5,16 @@ from typing import Iterator, Protocol
 
 class GmailAdapter(Protocol):
     mode: str            # 'fake' | 'live'
-    can_write: bool      # False for the read-only live adapter (gmail.readonly scope)
+    can_write: bool      # labels / trash. Live: only with the separate gmail.modify token (Settings > Allow Gmail changes, D37)
+    can_send: bool       # send an approved reply (D69): live needs the separate gmail.send token
+    can_draft: bool      # drafts only (D31): live needs the separate gmail.compose token
 
     # ---- read ----
     def profile(self) -> dict: ...
     def list_labels(self) -> list[dict]: ...
     def iter_thread_ids(self, query: str) -> Iterator[str]: ...
     def get_thread(self, thread_id: str) -> dict: ...          # Gmail threads.get format=full
-    def history_since(self, history_id: str) -> dict: ...
+    def history_since(self, history_id: str, page_token: str | None = None) -> dict | None: ...  # None = expired
 
     # ---- write (guard.py only) ----
     def _write_modify_messages(self, ids: list[str], add: list[str], remove: list[str]) -> None: ...
@@ -20,9 +22,15 @@ class GmailAdapter(Protocol):
     def _write_create_draft(self, thread_id: str, to: list[str], cc: list[str], subject: str, body: str,
                             in_reply_to: str | None, references: str | None) -> str: ...
     def _write_update_draft(self, draft_id: str, to: list[str], cc: list[str], subject: str, body: str,
-                            in_reply_to: str | None, references: str | None) -> str: ...
+                            in_reply_to: str | None, references: str | None, thread_id: str | None = None) -> str: ...
+    def _write_deliver(self, thread_id: str, to: list[str], cc: list[str], subject: str, body: str,
+                       in_reply_to: str | None, references: str | None) -> str: ...   # SENDS the email; returns its id
     def list_draft_ids(self, thread_id: str) -> list[str]: ...
 
 
 class WritesNotAllowed(RuntimeError):
     pass
+
+
+class NotSent(RuntimeError):
+    """The email certainly did not go out (refused by Gmail, or failed before the call)."""

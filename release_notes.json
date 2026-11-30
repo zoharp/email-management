@@ -1,5 +1,414 @@
 [
   {
+    "version": "0.1.37",
+    "date": "2026-11-29",
+    "title": "Suggested company types: your no stays",
+    "notes": [
+      "Fixed: a suggested company type you turned down with ✕ came back when Ask Claude picked the same type. It now stays away.",
+      "Fixed: Customers (and sometimes Review, Insights and Tasks) could fail to load when the screen asked for several things at once.",
+      "Help corrected: what marking a company as Customer does, and which mail can still be junk."
+    ]
+  },
+  {
+    "version": "0.1.36",
+    "date": "2026-11-29",
+    "title": "Insights: Move to Handled corrected",
+    "notes": [
+      "Fixed: Move to Handled on an Overlooked card now labels the newest email even if it is archived while an older one is still in the Inbox. Before, the card could stay on the list.",
+      "Fixed: it no longer labels an older email when the newest is already handled or is yours, and never touches an email in Trash or Spam. Review's Move to Handled works on Inbox mail only, as before 0.1.16.",
+      "Help → Insights explains Move to Handled and Remove. It said no card action changes Gmail, which was wrong since 0.1.16."
+    ]
+  },
+  {
+    "version": "0.1.35",
+    "date": "2026-11-29",
+    "title": "Topics keep their own names",
+    "notes": [
+      "Fixed: creating a topic whose name differed from another topic's only by punctuation or non-English letters (M&A and M A, or any two Hebrew names) renamed the other topic and replaced its brief and words. Two different names are now always two topics.",
+      "Topics → Create refuses a name that is already used; it used to replace that topic's words.",
+      "Fixed: Learn again on a page left open after a rename no longer makes a second topic."
+    ]
+  },
+  {
+    "version": "0.1.34",
+    "date": "2026-11-29",
+    "title": "Renaming company types: fixes",
+    "notes": [
+      "Fixed: after Rename a type…, an open Types… box kept the old name, and clicking out of it put the old name back.",
+      "Fixed: on a phone, the Rename and New type boxes could open behind the bottom menu. They now scroll into view.",
+      "Types…: a name that is refused (already taken) or left empty goes back to the saved name."
+    ]
+  },
+  {
+    "version": "0.1.33",
+    "date": "2026-11-29",
+    "title": "Topics: people actions fixed and explained",
+    "notes": [
+      "Fixed: moving a person to a topic that no longer exists hid the person anyway. Now nothing changes.",
+      "Fixed: making a topic with a name you already use, and no words, no longer clears that topic's words.",
+      "Take out their conversations now says that conversations shared with others go too, and how to put one back. The message used to say the others' conversations stay.",
+      "A topic you emptied marks its last brief as written before that. Long organization names no longer run out of the Facts card.",
+      "Help: the Topics page explains People involved, Change."
+    ]
+  },
+  {
+    "version": "0.1.31",
+    "date": "2026-11-29",
+    "title": "Tasks on a conversation: clearing the due date",
+    "notes": [
+      "Fixed: clearing a task's due date now saves it as no date. It was saved as an empty date, which sorted before real dates.",
+      "Help: Tasks on a conversation has its own section, and is described once instead of twice."
+    ]
+  },
+  {
+    "version": "0.1.30",
+    "date": "2026-11-29",
+    "title": "Coming up: Find again brings dates back",
+    "notes": [
+      "Fixed: a date that Coming up had dropped never came back, even when the email still had it. Tasks → Coming up → Find again now restores it. Dates that were moved, or that you marked Not a reminder, stay hidden."
+    ]
+  },
+  {
+    "version": "0.1.29",
+    "date": "2026-11-29",
+    "title": "New topic keeps an existing topic",
+    "notes": [
+      "Add to topic → New topic with the name of a topic you already have now adds the conversation to it. Before, it replaced that topic's words and category.",
+      "Help → Topics explains the Topics card next to a conversation: several topics, Take out, and that word matches are not listed there. Creating a new topic writes its brief with Claude when a key is set (a paid call)."
+    ]
+  },
+  {
+    "version": "0.1.28",
+    "date": "2026-11-29",
+    "title": "Reply: Add To and Add Cc fixes",
+    "notes": [
+      "Fixed: pressing Enter quickly in Add To or Add Cc could add a person from the previous search. Check the recipients of drafts you saved with these boxes since 0.1.15 before you send them.",
+      "Fixed: typing only @ now lists people.",
+      "Fixed: text that is not a person or a full address stays in the box with a message. It used to be erased.",
+      "Fixed: with Reply all, a person you add to To moves out of Cc. They could be in both.",
+      "More than 50 people in To or in Cc is refused with a message. The extra ones used to be dropped silently."
+    ]
+  },
+  {
+    "version": "0.1.27",
+    "date": "2026-11-29",
+    "title": "Help and a check for \"how long ago\" on Review cards",
+    "notes": [
+      "Help → Review explains how long ago on the cards: the newest email still in your Inbox (not your own reply), in calendar days, Eastern Time.",
+      "Correction to 0.1.16: it said the last message. Your own replies and emails already filed do not count."
+    ]
+  },
+  {
+    "version": "0.1.26",
+    "date": "2026-11-29",
+    "title": "Receipts: failed payments and unpaid bills stay in the Inbox",
+    "notes": [
+      "Fixed: a failed payment, or a bill whose due date is further down the email, was suggested Move to Handled as a receipt. They now keep their normal suggestion. A receipt that says Balance due $0.00 still counts as paid.",
+      "Fixed: a receipt no longer replaces what My assistant suggested, or the Keep suggestion of a delivery or trip."
+    ]
+  },
+  {
+    "version": "0.1.25",
+    "date": "2026-11-29",
+    "title": "LinkedIn profile fixes",
+    "notes": [
+      "Write profile no longer sends any email text to Claude. Before, it included the last lines of the person's latest email (up to 600 characters). It now sends counts, dates and recent subjects only.",
+      "LinkedIn links found in mail are used only when they carry part of the person's name. Wrong ones are cleared at the next scan; links you typed stay.",
+      "Merging two people keeps the LinkedIn profile text (it was deleted). Profile text is no longer broken up at web citations, and an unfinished profile is not saved.",
+      "People → Profiles shows a cost measured from the profiles you wrote; the $0.15 shown before was a guess. Write one profile first. Leaving the page stops the run."
+    ]
+  },
+  {
+    "version": "0.1.24",
+    "date": "2026-11-29",
+    "title": "My assistant: fixes",
+    "notes": [
+      "Fixed: an instruction set to Plain rules that they could not read was followed for every email. It now does nothing and says so; reword it or choose Automatic.",
+      "Fixed: Undo on a priority or owner no longer removes a change you made yourself since.",
+      "Fixed: a Review suggestion from the assistant ends when a newer email arrives in that conversation, instead of suggesting Handled or Trash for mail it had not seen.",
+      "Help corrected: how far back the assistant looks, what the daily cap covers, and what Undo does."
+    ]
+  },
+  {
+    "version": "0.1.23",
+    "date": "2026-11-29",
+    "title": "Charges stay within 60 days",
+    "notes": [
+      "Fixed: charges are read only from mail of the last 60 days, also when you scan earlier mail. Before, Scan earlier mail added older ones; those already found are kept."
+    ]
+  },
+  {
+    "version": "0.1.22",
+    "date": "2026-11-29",
+    "title": "Claude usage: evening calls on the right day",
+    "notes": [
+      "Fixed: from the evening until midnight, new Claude calls were missing from the Cost per day chart. Days now follow your computer's clock.",
+      "Claude usage: My assistant has its own color on the charts.",
+      "Help, corrected: what Claude usage counts and what it can miss, and why your real Anthropic balance can be lower than the credit left shown."
+    ]
+  },
+  {
+    "version": "0.1.21",
+    "date": "2026-11-29",
+    "title": "New company types: choose what they work like",
+    "notes": [
+      "Adding your own company type no longer starts on Partner: choose what it works like. Partner mail is protected from automatic junk filing, which is wrong for types like expenses or shopping.",
+      "Types you already made are not changed. Check them in Customers → Types…."
+    ]
+  },
+  {
+    "version": "0.1.20",
+    "date": "2026-11-29",
+    "title": "Help: less left margin, Safety page corrected",
+    "notes": [
+      "Help: less empty space on the left. The menu starts next to the side menu, and lines of text are a little wider.",
+      "Help, corrected: the Safety page said the Google permission for Gmail changes cannot send. Google's permission is wider than that; what stops sending is that the app has no send code. Activity lists your last 300 approved actions."
+    ]
+  },
+  {
+    "version": "0.1.19",
+    "date": "2026-11-29",
+    "title": "Insights: VIPs first on every list",
+    "notes": [
+      "Fixed: Order by Priority on Waiting on them and Long or split ignored VIPs. They now come right after your P1 / P2 / P3, with a VIP tag on the card.",
+      "The Removed lists in Insights follow Order by too."
+    ]
+  },
+  {
+    "version": "0.1.18",
+    "date": "2026-11-29",
+    "title": "Back and breadcrumb, amounts on Coming up, company logos",
+    "notes": [
+      "Back and breadcrumb on every screen: Back is always the previous screen, as you left it (tab, filters, ticked and open cards, typed reply, scroll). Click a step in the breadcrumb to return to it.",
+      "Coming up cards show the amount and the card (💳 $4.99 · …4400), as Review cards do. More bills and payments are recognised: a balance that is due, \"we will charge you\", scheduled card payments, and receipts you forwarded or answered. A bill that is still due is not suggested as Handled.",
+      "Coming up cards show the conversation's topics as colored labels, with Add to topic.",
+      "Conversation page: Add to topic stays on the email, so a conversation can go into several topics. A Topics card in the side panel opens, takes out or adds one.",
+      "Gmail star icons (Yellow star, Red bang…) next to the email everywhere it is listed.",
+      "Customers show the company name, logo and website next to the email domain, read from the company's own website. You can type your own name or website on the company page."
+    ]
+  },
+  {
+    "version": "0.1.17",
+    "date": "2026-11-29",
+    "title": "Tasks next to the conversation, Task ✓ on Insights",
+    "notes": [
+      "Conversation page: Tasks at the top of the side panel. Tick one done, change its status or due date, or add one; the company's other open tasks are listed too.",
+      "Insights cards show their task: after Make a task, the card has a Task ✓ tag and Open task ✓, kept after a refresh.",
+      "Help now explains @: in an Insights comment or the Teach AI box, type @ and a few letters to add a person."
+    ]
+  },
+  {
+    "version": "0.1.16",
+    "date": "2026-11-29",
+    "title": "Scan earlier mail, conversation summary, cards for people and companies",
+    "notes": [
+      "People dashboard: months before your scan started are shaded Not scanned. Scan earlier mail, under the chart, reads 3, 6, 12 or 24 more months from Gmail (read-only). It runs in the background, waits for a running update, and skips what is already saved. If some conversations could not be read, scan again to retry them.",
+      "Conversation summary: open a Review card or a conversation to see its status, what you need to do, who it waits on, open items, key facts and timeline, including emails quoted or forwarded inside it. Only new emails go to Claude.",
+      "Cards for people and companies: About and How to work with them, on the person page, the company page or next to a conversation. Write the draft follows the cards of everyone the reply goes to.",
+      "Insights → Overlooked: Move to Handled on each card. You still preview and approve it.",
+      "Topic → People involved → Change: set a person's category, hide them from the topic, take out their conversations or move them to another topic.",
+      "Review cards show how long ago the last message came (Nov 23, 3:32 PM · 6 days ago).",
+      "Rename your own company types from any Type list. Fixed: marking a company with a brand-new type said Custom type."
+    ]
+  },
+  {
+    "version": "0.1.15",
+    "date": "2026-11-29",
+    "title": "My assistant, Add To / Cc, your own company types",
+    "notes": [
+      "My assistant (menu): write what you want done in plain words, e.g. \"when a customer asks for a quote, make me a P1 task\". The app shows how it read each instruction and follows it after every scan. Unclear instructions are read by Claude, up to a daily cost you set (default $1). Everything it did is listed with Undo. Gmail changes are only suggested on Review cards, and you approve them as usual.",
+      "Reply as a draft: Add To and Add Cc fields. Type a name, an email or @ and pick from People, or type a full address. Reply all now lists the actual Cc addresses.",
+      "Companies: add your own types (Distributor, Reseller…) from any Type list → + New type…. Each one works like a built-in type, so junk, VIP and priority rules still apply. Customers → Types… renames or deletes them.",
+      "Suggested company types: open To check on Customers. Accept, change or ✕ each one, or Accept all. Ask Claude runs in the background for the rest, and How it decides… lets you write your own instructions (\"fireflies.ai is a supplier\").",
+      "A receipt or refund is suggested Move to Handled instead of Draft reply. A bill still due, a VIP or a customer stays in the Inbox.",
+      "Starred mail shows which star (Yellow star, Red bang, Green check…), with Gmail's icon and colour, on Review cards, Thread, Insights and Topics.",
+      "People: a LinkedIn link per person (typed, or found in their email signature) and Write profile: Claude plus a web search plus your mail gives who they are, their background and talking points, with sources. People → Profiles does it for your VIPs and leads, showing the cost first.",
+      "Coming up cards say what they are: the summary, who wrote to whom, when, and the words the date was found in, with Open email and Open in Gmail. Wrong ranges like \"Sep 1 – Mar 31\" are cleared.",
+      "Topics: a new topic with no words connects nothing (before, it searched for its name). Remove word matches and Delete topic are on the topic page."
+    ]
+  },
+  {
+    "version": "0.1.14",
+    "date": "2026-11-29",
+    "title": "Charges on Review cards, automatic VIPs, Claude cost",
+    "notes": [
+      "Review cards show what a receipt, order or bill cost and the card it went on (💳 $4.99 · …4400). A refund shows ↩, a bank account shows Bank. Point at the chip to see the words it came from. The app read the last 60 days of your mail for these, and reads new mail after every scan.",
+      "Only the order total or the amount charged or due counts: not line items, savings or credits. An email a person wrote shows a charge only when it names a card, so prices in a deal conversation are not shown as charges.",
+      "Playbook → VIP rules: say who is a VIP in your own words (\"everyone at GE\", \"customers\"), or pick a company, an email domain, role words, a company type, or people you write to often. Each rule shows who it makes VIP. The app suggests rules too; No is remembered. A VIP you mark by hand stays that way until you hand it back to the rules.",
+      "Claude usage: the side menu shows what Claude has cost (all time, this month, today, credit left). Click it for cost per day and per feature, by model, and every call, with a CSV download. Type your credit to see what is left.",
+      "Insights: order Overlooked, Waiting on them and Long or split by Priority, Newest or Oldest. Cards show their P1 / P2 / P3.",
+      "Type @ in an Insights comment or the Teach box to pick a person from People.",
+      "Help is now in pages with a menu (Getting started, Daily work, Customers and people, Teach the app, The app) and Back / Next.",
+      "Rename a topic from its page."
+    ]
+  },
+  {
+    "version": "0.1.13",
+    "date": "2026-11-29",
+    "title": "Release notes one click away",
+    "notes": [
+      "The side menu shows the version you are on (v0.1.13 · Release notes). Click it to see what changed, newest version first.",
+      "After an update, a New mark sits next to the version until you open the release notes.",
+      "Settings → About links to the same page."
+    ]
+  },
+  {
+    "version": "0.1.12",
+    "date": "2026-11-29",
+    "title": "Coming up: reminders for the days that need you",
+    "notes": [
+      "Tasks has a new tab, Coming up. It lists deliveries, meetings, due dates, bills, renewals and trips the app found in your mail, grouped by day (Today, Tomorrow, then by date), each with its date and time.",
+      "The app finds the dates by itself after every scan. A delivery shows its window (Fri, Dec 4 – Tue, Dec 8) and notes when a signature is needed. If a newer email moves a meeting, the old date goes away.",
+      "Add your own reminders: what, the date, and optionally an end date, a time and a note. On a Review card, Remind me adds one for that email.",
+      "Remind me turns a reminder into a task due that day. Done, Change date and Dismiss are on every line. \"Don't find these from walmart.com\" stops that kind of date from that sender.",
+      "Review cards show the date (📦 Dec 4–Dec 8). A delivery or a trip is no longer suggested as Draft reply: it says Keep in Inbox, nothing to answer.",
+      "Nothing is written to Gmail or your calendar."
+    ]
+  },
+  {
+    "version": "0.1.11",
+    "date": "2026-11-29",
+    "title": "Status lights for Gmail and Claude",
+    "notes": [
+      "The top bar shows two lights: Gmail and Claude. Green = connected / on, amber = demo mailbox, red = not connected / off.",
+      "Point at a light for details: what Gmail access the app has (read, drafts, changes allowed — never sends), and whether Claude writes the summaries, briefs and drafts or plain text is used.",
+      "Click the lights to open Settings. On the phone only the dots show. The side menu shows the same two lines at the bottom."
+    ]
+  },
+  {
+    "version": "0.1.10",
+    "date": "2026-11-29",
+    "title": "Search by meaning covers your whole mailbox",
+    "notes": [
+      "Search by meaning has learned all your mail: 8,542 emails. New mail is added after each scan, in under a second.",
+      "It works across Hebrew and English: searching \"price increase\" also finds a Hebrew price-quote request, and a Hebrew search finds English pricing mail.",
+      "A search by meaning takes about 25 ms. The first full learning of a mailbox runs in the background (about 18 minutes for 8,500 emails); you can keep working meanwhile.",
+      "If the model download was cut off, the app now deletes the broken copy and downloads it again by itself, instead of switching search by meaning off."
+    ]
+  },
+  {
+    "version": "0.1.9",
+    "date": "2026-11-29",
+    "title": "Review follows your current rules",
+    "notes": [
+      "Review now checks your current sender rules first. A keep or important rule wins over a junk mark from an earlier scan, so that mail is no longer suggested for Trash. A junk rule sends it to Trash.",
+      "A trash rule now also counts as junk everywhere: that sender's mail leaves Insights, People and search, not only Review.",
+      "Marking or unmarking someone as VIP also re-checks the saved mail, like a rule change."
+    ]
+  },
+  {
+    "version": "0.1.8",
+    "date": "2026-11-29",
+    "title": "Tasks stay linked to their email, rules re-apply to saved mail, Select all on Review",
+    "notes": [
+      "Review has a Select all box above the cards. It ticks every conversation you see now: with a filter on (for example Trash), only those. Click it again to unselect all.",
+      "When only some cards are ticked, the box shows a dash. Nothing changes in Gmail until you review and approve the list.",
+      "Review: after Mark as task, the card shows Task ✓, also after a refresh. Mark as task becomes Open task ✓, which opens that task in Tasks (highlighted, whatever the filter).",
+      "Clicking Mark as task again on the same email never makes a second task.",
+      "If you made a task from a conversation, or set its priority, kind of work, owner or topic, Review no longer suggests Trash for it. It suggests Keep in Inbox. You can still pick Trash yourself.",
+      "Sender rules and VIP marks now re-apply to the mail already saved, without a new scan. Adding, changing, deleting or importing a rule starts the pass by itself; Playbook → Sender rules also has Apply rules to saved mail and shows the last pass.",
+      "Mail that a rule turns from junk back into kept is read again from Gmail (read-only), because its text was not saved."
+    ]
+  },
+  {
+    "version": "0.1.7",
+    "date": "2026-11-29",
+    "title": "Knowledge pages are easier to reach, Review shows 30 or 90 days",
+    "notes": [
+      "Review has two new ranges: Last 30 days and Last 90 days. Review remembers your choice like the others.",
+      "Teach AI → Add sources (files, web) opens the term's knowledge page. Add your notes, files, folders and web pages there, and the AI writes a page that explains it, with a source for every point.",
+      "If a knowledge page already exists, the Teach dialog links to it.",
+      "Playbook → Taught the AI: click a term to open its knowledge page. Terms that have a page show Knowledge page and its version.",
+      "Your notes count most, then your files and web pages. Emails are used only for where things stand today.",
+      "Allow live Gmail changes now stays on after the app restarts, until you switch it off. You still approve every change.",
+      "Help explains how to reopen a knowledge page, Allow Gmail changes, and why junk cards have no summary."
+    ]
+  },
+  {
+    "version": "0.1.6",
+    "date": "2026-11-29",
+    "title": "Teach the AI says what it is for",
+    "notes": [
+      "Teach the AI now always shows a short note: what to put (what a name or term means, or how you write) and what the AI does with it (topic briefs and analyses, or reply drafts).",
+      "It also says what Teach does not do: it never keeps, moves or trashes mail. To keep a sender's mail in the Inbox or mark it as junk, add a rule in Playbook → Sender rules, for example domain fireflies.ai → keep.",
+      "Help explains the same under Teach AI."
+    ]
+  },
+  {
+    "version": "0.1.5",
+    "date": "2026-11-29",
+    "title": "Review remembers your choices, permission for Gmail changes, clearer junk cards",
+    "notes": [
+      "Review remembers the range (Today, Last 7 days, All Inbox) and the action filter (All, Draft reply, Keep in Inbox…) you last picked, also after a reload. If the remembered filter has no conversations in this range, Review shows All.",
+      "Allow Gmail changes (Settings): a separate permission for labels and Trash, asked from Google once. It cannot send or write drafts. Turn off Gmail changes removes it. Every change still needs the ALLOW switch and your approval of the exact list.",
+      "Junk cards no longer say \"message body is empty\". They say why there is no summary (for example, a promotion's text is not kept) and show the start of the latest message."
+    ]
+  },
+  {
+    "version": "0.1.4",
+    "date": "2026-11-29",
+    "title": "Reply drafts in your voice, people dashboard, priorities and kinds of work, search by meaning",
+    "notes": [
+      "Reply drafts: on a conversation, type what the reply should say and click Write the draft. The AI writes it in your voice; you edit it and save it to Gmail Drafts. You send it from Gmail. The app never sends.",
+      "Allow drafts once in Settings. This is a separate permission from reading; Turn off drafts removes it.",
+      "Draft several replies from Review in one go: tick Draft reply rows, add an instruction to each, then Review actions. You see every draft before it is saved.",
+      "Teach on every message. On your own mail it is Teach from what I wrote. A new kind of lesson, How I write, goes into every AI draft.",
+      "How I reply (Playbook): what the app learned from the mail you sent: whom you answer, how fast, how long, your greetings and sign-offs, and why you answer some mail and not other mail. Learn my style saves your style per audience, so drafts sound like you.",
+      "Teach from sources: a taught term (e.g. Ask Paul) gets a knowledge page written from your notes, local files or folders (Word, PowerPoint, PDF, HTML, Markdown, text), web pages and recent mail. Every point shows its source.",
+      "People: change anything about a person: company, type (contractor, supplier, colleague…), relationship, phone, email addresses. Split an address out or merge duplicates.",
+      "People dashboard: emails per month, where most interaction is, weekday × hour, VIP vs not, internal vs external, email length, scorecards (0–100) and reports (going cold, they write and I hardly answer, rising, make VIP?). CSV export. It opens instantly from saved numbers; Refresh recounts only what changed.",
+      "Review cards: set priority (⚑ P1 High), the kind of work (e.g. GE maintenance), who does it (creates a task) and a topic. Remember for similar emails, and the next matching email shows Looks like … with Apply. Manage them in Playbook → Kinds of work.",
+      "Review cards show a short topic and a one-line description of what they want. With a Claude key the AI writes them (saved per conversation); without one the first real sentence is used.",
+      "Search by meaning: finds emails about the same thing in other words, Hebrew and English. It runs on your computer; no email text is sent anywhere. Modes Smart, Exact and By meaning; turn it off in Settings.",
+      "The Claude key now comes from Windows (ANTHROPIC_API_KEY), so nothing needs pasting. A key for this app only can go in backend\\secrets\\anthropic_key.txt.",
+      "Help: Waiting on them is explained in full: what counts as a request, the 3-day wait, and that mail to colleagues is not included yet."
+    ]
+  },
+  {
+    "version": "0.1.3",
+    "date": "2026-11-29",
+    "title": "Scan from the app, act on insights, topics with an AI wizard, Teach AI",
+    "notes": [
+      "Scan from the app: the top bar shows when your mail was last updated, with a Scan now button and progress while it runs.",
+      "The app also updates itself every 15 minutes while it is running. New mail waits for you to click Show, so nothing you ticked is lost.",
+      "Updates read only what changed since the last scan (new mail, replies, archived or relabelled conversations), usually in seconds. After a long break it catches up by date.",
+      "Connect Gmail from the app: if Gmail access is missing or expired, click Connect Gmail and allow read-only access once.",
+      "scan.bat is no longer needed. It stays available for advanced use.",
+      "Insights: a conversation you moved to '0. Handled' no longer shows as overlooked or waiting; it goes to a 'Moved to Handled' list, and comes back if new mail arrives. Newsletters are no longer flagged.",
+      "Insight cards show their Gmail labels and let you comment, remove (and restore), add to a topic, make a task or mute the sender. Nothing here changes Gmail.",
+      "Topics (was 'Learned topics'): give a topic a category, see a facts sheet built from your mail (who, when, which conversations), take out wrong matches and change the search words. 'Exact phrases' in quotes work.",
+      "AI wizard on a topic: pick a prompt (Investment / M&A, Partnership, New customer lead, Vendor offer, Where it stands), edit it, run it. Every run is kept with links to the emails. 'Look up on the web' is your choice per prompt.",
+      "Teach AI: on any email, tell the AI what something is in your own words (e.g. what Ask Paul is). It is used in every AI brief and analysis that mentions it. See it under Playbook → Taught the AI."
+    ]
+  },
+  {
+    "version": "0.1.2",
+    "date": "2026-11-29",
+    "title": "Sign in with Google, quick daily update",
+    "notes": [
+      "scan.bat now updates: after the first full scan, it reads only what changed since the last run (new mail, replies, archived or relabelled conversations), so a daily run takes seconds.",
+      "If the last scan was more than about a week ago, or never finished, it scans by date as before and continues where it stopped.",
+      "Sign in with Google: signing in asks Google only for your name and email address. Only the mailbox owner can sign in.",
+      "You stay signed in for 30 days on that computer. Sign out from Settings.",
+      "run_dev.bat now opens your mailbox. Use 'run_dev.bat demo' for the demo mailbox.",
+      "The access key is now optional. Use it to open the app on your phone, because Google sign-in works only on the computer running the app."
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "date": "2026-11-28",
+    "title": "First real-mailbox scan: steadier and resumable",
+    "notes": [
+      "Scan defaults to Sep 1, 2026 to today (scan.bat); 'scan.bat 2026-10-01' or 'scan.bat year 2026' for other windows.",
+      "Scan continues where it stopped: conversations already saved are not read again.",
+      "Scan paces itself under Google's speed limit, slows down by itself when Google asks, and shows Google's reason and the wait time.",
+      "One problem email no longer stops the scan: it is skipped and logged (no email text in the log).",
+      "The scan window stays open at the end, so you always see the result or the error.",
+      "Fixed: run_dev.bat started the backend with a wrong mode, so the app showed connection errors.",
+      "Demo mode keeps its data in memory, so tests and a running app never collide."
+    ]
+  },
+  {
     "version": "0.1.0",
     "date": "2026-11-28",
     "title": "First working version",

@@ -1,24 +1,33 @@
-# Google setup — one time, about 10 minutes
+# Google setup
 
-The scan needs a Google "OAuth client" that belongs to you. It is free and private: in **Testing** mode only the
-accounts you list can use it, and Google does not review the app.
+**Status (2026-11-28): done.** Project `email-management` · Gmail API on · consent screen **Internal** (orcanos.com
+Workspace — only orcanos.com accounts, no Google review, no 7-day token expiry) · scope `gmail.readonly` only ·
+Desktop client "email-management scan" · file at `backend\secrets\client_secret.json` · signed in
+(`backend\secrets\token_readonly.json`).
 
-1. Open https://console.cloud.google.com/ → create a project, e.g. **Orcanos Mail**.
-2. **APIs & Services → Library** → enable **Gmail API**.
-3. **APIs & Services → OAuth consent screen** (Google Auth Platform):
-   - User type: **Internal** if zoharp@orcanos.com is a Google Workspace account and you are its admin (simplest),
-     otherwise **External** + **Testing**.
-   - App name: Orcanos Mail · support email: yours.
-   - Scopes: add `.../auth/gmail.readonly` only. (Write access is a later, separate step: `gmail.modify` and
-     `gmail.compose`. **Never** `gmail.send`.)
-   - Test users (External only): add your address.
-4. **APIs & Services → Credentials → Create credentials → OAuth client ID** → type **Desktop app** → Create →
-   **Download JSON**.
-5. Save the file as `backend\secrets\client_secret.json` (the folder is git-ignored).
-6. Run `scan.bat`. A browser opens: pick your account, allow **read** access. The token is saved in
-   `backend\secrets\token_readonly.json`. Delete that file to sign out; revoke any time at
-   https://myaccount.google.com/permissions.
+## How it was done (to redo on another account)
 
-What the scan does: lists 2026 conversations (not spam / trash / chats), reads each one, leaves out
-newsletters, promotions, automatic notifications and repeats, and writes `backend\data\mail.db` plus
-`backend\data\reports\insights-2026.md`. Nothing leaves your computer except the calls to Google.
+1. https://console.cloud.google.com/ → **New project** (`email-management`) → select it.
+2. Search **Gmail API** → **Enable**.
+3. Search **OAuth consent screen** (Google Auth Platform) → **Get started**: app name, support email →
+   Audience **Internal** (if greyed out: External, then add yourself under Audience → Test users; the login then
+   expires every 7 days) → contact email → agree → **Create**.
+4. **Data Access → Add or remove scopes** → tick only `.../auth/gmail.readonly` → Update → **Save**.
+   (Later write access: `gmail.modify` + `gmail.compose`. **Never** `gmail.send`.)
+5. **Clients → Create client** → **Desktop app** → name → **untick "Use this client for an AI-powered agent"** →
+   Create → **Download JSON** before closing the dialog (the secret is shown once).
+6. Save it as `backend\secrets\client_secret.json` (git-ignored).
+7. Run `scan.bat`; a browser asks for read-only access → Allow. Settings can take a few minutes to apply after
+   creation ("invalid_client" → wait and retry).
+
+Sign out of the scan: delete `backend\secrets\token_readonly.json`; revoke at https://myaccount.google.com/permissions.
+
+## App sign-in (0.1.2): no extra setup
+
+**Sign in with Google** in the app uses the same Desktop client.
+- It asks only for `openid email`, which is identity, not Gmail.
+- Google returns the browser to `http://localhost:3040/`. Desktop clients accept any loopback port, so you don't register a redirect URI.
+- Another frontend address: set `FRONTEND_URL`.
+- More allowed users: `ALLOWED_EMAILS=a@x,b@y`.
+
+The session key is created on first use at `backend\secrets\session_key`. Delete the file to sign out every browser.

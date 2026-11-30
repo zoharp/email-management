@@ -13,6 +13,18 @@ REQUEST = re.compile(r"\?|\b(can|could|would) you\b|\bplease\b|\blet me know\b|\
                      r"\bplease advise\b|\bsend\b|\bconfirm\b", re.I)
 CONCERN = re.compile(r"\b(urgent|asap|concern(ed)?|disappoint\w*|escalat\w*|cancel\w*|frustrat\w*|not working|"
                      r"problem|issue|audit|deadline|board)\b", re.I)
+SYSTEM_LABELS = {"INBOX": "Inbox", "STARRED": "Starred", "IMPORTANT": "Important", "UNREAD": "Unread", "TRASH": "Trash",
+                 "SPAM": "Spam"}
+# Gmail star types arrive as one extra label id next to STARRED. Checked against the user's Gmail (2026-11-29): the
+# non-star icons are <COLOUR>_CIRCLE (RED = !, PURPLE = ?), and Gmail draws its default star, YELLOW_STAR, in blue.
+# BLUE / GREEN / ORANGE / YELLOW_CIRCLE are inferred: Gmail has one non-star icon per colour.
+STAR_TYPES = {"YELLOW_STAR": "Blue star", "ORANGE_STAR": "Orange star", "RED_STAR": "Red star",
+              "PURPLE_STAR": "Purple star", "BLUE_STAR": "Blue star", "GREEN_STAR": "Green star",
+              "RED_CIRCLE": "Red bang", "YELLOW_CIRCLE": "Yellow bang", "ORANGE_CIRCLE": "Orange guillemet",
+              "GREEN_CIRCLE": "Green check", "BLUE_CIRCLE": "Blue info", "PURPLE_CIRCLE": "Purple question"}
+HIDDEN_LABEL = re.compile(r"^(CATEGORY_|SENT$|DRAFT$|CHAT$|[A-Z]+_(STAR|CIRCLE|BANG|GUILLEMET|INFO|CHECK|QUESTION)$)")
+QUOTED = re.compile(r"\n\s*(On .{0,200}wrote:|From: .*|-----Original Message-----|_{5,}\s*\n\s*From:).*", re.S)
+NEWSLETTER = re.compile(r"\bunsubscribe\b|\bview (this email )?in (your )?browser\b", re.I)
 KIND_WEIGHT = {"customer": 3, "prospect": 3, "lead": 2.5, "partner": 2, "former": 1.5, "vendor": 1, "unknown": 1}
 LONG_MSGS, LONG_TURNS = 15, 10
 
@@ -23,6 +35,52 @@ def _h(ms):
 
 def _median(xs):
     return round(statistics.median(xs), 1) if xs else None
+
+
+def label_names(con, mailbox_id) -> dict:
+    return {r[0]: r[1] for r in con.execute("SELECT label_id, name FROM labels WHERE mailbox_id=?", (mailbox_id,))}
+
+
+def star_types(ids) -> list[str]:
+    """The star types on these label ids ("Blue star", "Red bang"...); ["Starred"] for a plain star; [] if none."""
+    ids = set(ids or ())
+    found = [n for i, n in STAR_TYPES.items() if i in ids]
+    return found or (["Starred"] if "STARRED" in ids else [])
+
+
+def star_map(con, mailbox_id) -> dict:
+    """Every starred conversation: {gmail_thread_id: star type of its newest starred message} (as review.py)."""
+    out = {}
+    for gid, ids in con.execute(
+            "SELECT t.gmail_thread_id, (SELECT group_concat(label_id) FROM message_labels l WHERE l.message_id=m.id) "
+            "FROM message_labels s JOIN messages m ON m.id=s.message_id JOIN threads t ON t.id=m.thread_id "
+            "WHERE s.label_id='STARRED' AND t.mailbox_id=? AND m.direction!='draft' ORDER BY m.internal_ms", (mailbox_id,)):
+        out[gid] = star_types(ids.split(","))[0]
+    return out
+
+
+def display_labels(ids, names: dict) -> list[str]:
+    """Gmail label ids -> names worth showing (Inbox, the star type, user labels); categories and Sent are hidden."""
+    ids = [i for i in ids if i]
+    out = [n for n in star_types(ids) if n != "Starred"]
+    for i in ids:
+        if i == "STARRED" and out:
+            continue
+        if not i or HIDDEN_LABEL.match(i):
+            continue
+        n = SYSTEM_LABELS.get(i) or names.get(i) or i
+        if n not in out:
+            out.append(n)
+    order = {"Inbox": 0, "Unread": 1, "Starred": 2, **{n: 2 for n in STAR_TYPES.values()}, "Important": 3}
+    return sorted(out, key=lambda n: (order.get(n, 9), n.lower()))
+
+
+def clean_ask(text: str, n=220) -> str:
+    """The readable start of a message: no quoted history, no signature rules (____), no blank runs."""
+    text = QUOTED.sub("", "\n" + (text or ""))
+    lines = [l.strip() for l in text.splitlines()]
+    lines = [l for l in lines if re.search(r"[A-Za-z0-9\u0590-\u05FF]", l) and not re.fullmatch(r"[\W_]+", l)]
+    return re.sub(r"\s+", " ", " ".join(lines)).strip()[:n]
 
 
 def _load(con, mailbox_id, since_ms, until_ms):
@@ -45,6 +103,8 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
     since_ms = int(dt.datetime(since.year, since.month, since.day, tzinfo=Z).timestamp() * 1000)
     until_ms = int(dt.datetime(until.year, until.month, until.day, tzinfo=Z).timestamp() * 1000)
     threads = _load(con, mailbox_id, since_ms, until_ms)
+    names = label_names(con, mailbox_id)
+    handled_id = (con.execute("SELECT handled_label_id FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone() or [None])[0]
     internal = {d.lower() for d in internal_domains}
     is_internal = lambda e: (e or "").rsplit("@", 1)[-1] in internal  # noqa: E731
     people = {r["id"]: dict(r) for r in con.execute(
@@ -55,19 +115,31 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
                              "nudges": [], "started": 0, "threads": set(), "hours": Counter(), "words": [], "last_ms": 0})
     me = {"resp": [], "resp_by_kind": defaultdict(list), "sent": 0, "after_hours": 0, "weekend": 0, "words": [],
           "long": 0, "chasing": []}
-    long_threads, overlooked, waiting = [], [], []
+    long_threads, overlooked, waiting, overlooked_handled, waiting_handled = [], [], [], [], []
     frag = defaultdict(list)
+    is_vip = lambda pid: people.get(pid, {}).get("importance") == "vip"  # noqa: E731
 
     for tid, msgs in threads.items():
         kind = msgs[0]["kind"] or "unknown"
         first = msgs[0]
+        tlabels = set()
+        for m in msgs:
+            tlabels.update((m["labels"] or "").split(","))
+        tlabels.discard("")
+        if tlabels & {"TRASH", "SPAM"}:
+            continue
+        # Gmail labels the messages present when you move a thread; mail that arrives later is not handled.
+        handled = bool(handled_id and handled_id in (msgs[-1]["labels"] or "").split(","))
+        shown = display_labels(sorted(tlabels), names)
         if first["direction"] == "in" and first["person_id"]:
             P[first["person_id"]]["started"] += 1
         turns = sum(1 for a, b in zip(msgs, msgs[1:]) if a["direction"] != b["direction"])
         if len(msgs) >= LONG_MSGS or turns >= LONG_TURNS:
             long_threads.append({"thread": first["gtid"], "subject": first["subject"], "org": first["org"],
                                  "messages": len(msgs), "turns": turns,
-                                 "days": round(_h(msgs[-1]["internal_ms"] - first["internal_ms"]) / 24, 1),
+                                 "days": round(_h(msgs[-1]["internal_ms"] - first["internal_ms"]) / 24, 1), "labels": shown,
+                                 "last_ms": msgs[-1]["internal_ms"],
+                                 "vip": any(is_vip(m["person_id"]) for m in msgs if m["direction"] == "in"),
                                  "hint": "Long back-and-forth. A short call or one summary email may close it faster."})
         if first["org_id"]:
             frag[(first["org_id"], subject_template(first["subject"]))].append(first)
@@ -125,10 +197,12 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
             text = (last["body_text"] or last["snippet"] or "")
             if REQUEST.search(text) and age_d >= 3:
                 to = json.loads(last["to_emails"] or "[]")
-                waiting.append({"thread": first["gtid"], "subject": first["subject"], "org": first["org"],
-                                "to": ", ".join(people[email_to_pid[e]]["name"] for e in to if e in email_to_pid) or ", ".join(to),
-                                "waiting_days": round(age_d), "my_emails_in_a_row": run_out if run_out else 1,
-                                "ask": text[:220]})
+                (waiting_handled if handled else waiting).append({
+                    "thread": first["gtid"], "subject": first["subject"], "org": first["org"],
+                    "to": ", ".join(people[email_to_pid[e]]["name"] for e in to if e in email_to_pid) or ", ".join(to),
+                    "to_email": to[0] if to else None, "vip": any(is_vip(email_to_pid.get(e)) for e in to), "waiting_days": round(age_d),
+                    "my_emails_in_a_row": run_out if run_out else 1, "ask": clean_ask(text), "labels": shown,
+                    "handled": handled, "last_ms": last["internal_ms"]})
 
         # ---------- overlooked: last real message is an external request nobody on our side answered ----------
         last = msgs[-1]
@@ -140,17 +214,20 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
                 tail.append(x)
             text = " ".join((x["body_text"] or x["snippet"] or "") for x in tail) + " " + (first["subject"] or "")
             age_d = (now_ms - last["internal_ms"]) / 86_400_000
-            if REQUEST.search(text) and age_d >= 2:
-                labels = set((last["labels"] or "").split(","))
+            wrote = any(x["direction"] == "out" for x in msgs)
+            if REQUEST.search(text) and age_d >= 2 and not (not wrote and NEWSLETTER.search(text)):
+                labels = tlabels
                 concern = sorted({m.group(0).lower() for m in CONCERN.finditer(text)})
                 vip = people.get(last["person_id"], {}).get("importance") == "vip"
                 score = (2 if vip else 1) * KIND_WEIGHT.get(kind, 1) * (1 + 0.5 * len(concern)) * (1 + 0.5 * (len(tail) - 1)) * min(age_d, 60) ** 0.5
-                overlooked.append({
+                (overlooked_handled if handled else overlooked).append({
                     "thread": first["gtid"], "subject": first["subject"], "org": first["org"], "kind": kind,
-                    "from": last["from_name"], "vip": vip, "waiting_days": round(age_d), "pings": len(tail),
-                    "signals": concern, "in_inbox": "INBOX" in labels,
-                    "state": "In Inbox, no reply" if "INBOX" in labels else "Archived or Handled without a reply",
-                    "ask": (tail[-1]["body_text"] or tail[-1]["snippet"] or "")[:220], "score": round(score, 1)})
+                    "from": last["from_name"], "from_email": last["from_email"], "vip": vip, "waiting_days": round(age_d),
+                    "pings": len(tail), "signals": concern, "in_inbox": "INBOX" in labels, "handled": handled,
+                    "labels": shown, "last_ms": last["internal_ms"],
+                    "state": ("Moved to Handled, no reply" if handled else
+                              "In Inbox, no reply" if "INBOX" in labels else "Archived, no reply"),
+                    "ask": clean_ask(tail[-1]["body_text"] or tail[-1]["snippet"] or ""), "score": round(score, 1)})
 
     fragmented = []
     for (org_id, tmpl), firsts in frag.items():
@@ -214,8 +291,10 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
         "chasing": me["chasing"][:20], "tips": my_tips}
 
     overlooked.sort(key=lambda x: -x["score"])
+    overlooked_handled.sort(key=lambda x: -x["last_ms"])
     long_threads.sort(key=lambda x: -x["messages"])
     return {"window": [since.isoformat(), until.isoformat()], "threads_analyzed": len(threads),
             "overlooked": overlooked, "waiting_on_them": sorted(waiting, key=lambda x: -x["waiting_days"]),
+            "overlooked_handled": overlooked_handled, "waiting_handled": sorted(waiting_handled, key=lambda x: -x["last_ms"]),
             "long_threads": long_threads, "fragmented": fragmented,
             "people": people_out, "me": mine_out}

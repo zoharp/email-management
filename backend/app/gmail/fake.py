@@ -17,6 +17,7 @@ def _hdr(msg, name):
 class FakeGmail:
     mode = "fake"
     can_write = True
+    can_send = True
 
     def __init__(self, email: str, labels: list[dict], messages: list[dict]):
         self.email = email
@@ -25,6 +26,7 @@ class FakeGmail:
         self.drafts: dict[str, dict] = {}
         self.write_log: list[tuple] = []
         self.history_id = 1000
+        self.history_floor = 0            # test hook: cursors older than this have expired (like Gmail's ~1 week)
         self._ids = itertools.count(1)
         self.fail_next: dict[str, int] = {}   # test hook: method name -> remaining failures
 
@@ -66,8 +68,12 @@ class FakeGmail:
             raise KeyError(thread_id)
         return {"id": thread_id, "historyId": str(self.history_id), "messages": msgs}
 
-    def history_since(self, history_id):
-        return {"historyId": str(self.history_id), "history": []}
+    def history_since(self, history_id, page_token=None):
+        if int(history_id) < self.history_floor:
+            return None
+        changed = [{"id": m["id"], "threadId": m["threadId"]} for m in self.messages.values()
+                   if int(m.get("historyId", 0)) > int(history_id)]
+        return {"historyId": str(self.history_id), "history": [{"messages": changed}] if changed else []}
 
     def list_draft_ids(self, thread_id):
         return [d for d, v in self.drafts.items() if v["threadId"] == thread_id]
@@ -87,6 +93,8 @@ class FakeGmail:
                     labels.append(a)
             self.messages[i]["labelIds"] = [l for l in labels if l not in remove]
         self.history_id += 1
+        for i in ids:
+            self.messages[i]["historyId"] = str(self.history_id)
         self.write_log.append(("modify", tuple(ids), tuple(add), tuple(remove)))
 
     def _write_trash_message(self, msg_id):
@@ -94,6 +102,7 @@ class FakeGmail:
         labels = [l for l in self.messages[msg_id].get("labelIds", []) if l != "INBOX"]
         self.messages[msg_id]["labelIds"] = labels + ["TRASH"]
         self.history_id += 1
+        self.messages[msg_id]["historyId"] = str(self.history_id)
         self.write_log.append(("trash", msg_id))
 
     def _write_create_draft(self, thread_id, to, cc, subject, body, in_reply_to, references):
@@ -105,15 +114,36 @@ class FakeGmail:
         self.write_log.append(("draft_create", did, thread_id))
         return did
 
-    def _write_update_draft(self, draft_id, to, cc, subject, body, in_reply_to, references):
+    def _write_update_draft(self, draft_id, to, cc, subject, body, in_reply_to, references, thread_id=None):
         self.drafts[draft_id].update({"to": to, "cc": cc, "subject": subject, "body": body})
         self.write_log.append(("draft_update", draft_id))
         return draft_id
+
+    def _write_deliver(self, thread_id, to, cc, subject, body, in_reply_to, references):
+        self._maybe_fail("deliver")
+        mid = f"out-{next(self._ids)}"
+        last = max(int(m["internalDate"]) for m in self.messages.values() if m["threadId"] == thread_id)
+        self.external_add_message({"id": mid, "threadId": thread_id, "labelIds": ["SENT"], "internalDate": str(last + 1000),
+                                   "snippet": body[:100], "payload": {"mimeType": "text/plain", "headers": [
+                                       {"name": "From", "value": self.email}, {"name": "To", "value": ", ".join(to)},
+                                       {"name": "Cc", "value": ", ".join(cc)}, {"name": "Subject", "value": subject},
+                                       {"name": "Message-ID", "value": f"<{mid}@fake.test>"},
+                                       {"name": "In-Reply-To", "value": in_reply_to or ""}], "body": {"data": b64(body)}}})
+        self.write_log.append(("send", mid, thread_id, tuple(to), tuple(cc), subject, body))
+        return mid
 
     # ---------- test helpers (simulate the outside world, not app writes) ----------
     def external_add_message(self, msg: dict):
         self.messages[msg["id"]] = copy.deepcopy(msg)
         self.history_id += 1
+        self.messages[msg["id"]]["historyId"] = str(self.history_id)
+
+    def external_relabel(self, msg_id: str, add=(), remove=()):
+        """The user changes labels in Gmail itself (e.g. archives)."""
+        m = self.messages[msg_id]
+        m["labelIds"] = [l for l in m.get("labelIds", []) if l not in remove] + [l for l in add if l not in m.get("labelIds", [])]
+        self.history_id += 1
+        m["historyId"] = str(self.history_id)
 
 
 def b64(text: str) -> str:

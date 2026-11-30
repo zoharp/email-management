@@ -56,7 +56,29 @@ def test_overlooked_and_waiting(env):
     assert "t-rami-ok" not in ov                                      # Rami answered the customer
     assert ov["t-ovl-ines2"]["pings"] == 2 and "concerned" in ov["t-ovl-ines2"]["signals"]
     assert ov["t-ovl-arden"]["state"].startswith("Archived")
+    assert ov["t-ovl-ines2"]["labels"][0] == "Inbox"                 # Gmail labels shown on the card
+    # moved to "0. Handled" in Gmail = handled, even without a written reply
+    assert "t-opp-northbeam" not in ov
+    assert [o["thread"] for o in r["overlooked_handled"]] == ["t-opp-northbeam"]
+    assert r["overlooked_handled"][0]["labels"] == ["0. Handled"]
     assert [w["thread"] for w in r["waiting_on_them"]] == ["t-wait-owen"]
+
+
+def test_clean_ask_drops_signature_rules_and_quotes():
+    text = "______\n\nPlease confirm the date?\n\nOn Mon, X wrote:\n> old"
+    assert analysis.clean_ask(text) == "Please confirm the date?"
+
+
+def test_newsletter_is_not_overlooked(raw_env):
+    e = raw_env
+    from app.gmail.fake import b64
+    e.gm.external_add_message({"id": "nl1", "threadId": "t-nl", "labelIds": ["INBOX"], "internalDate": "1790000000000",
+                               "snippet": "x", "payload": {"mimeType": "text/plain", "headers": [
+                                   {"name": "From", "value": "AI Weekly <news@aiweekly.test>"},
+                                   {"name": "Subject", "value": "How can you start with agents?"}],
+                                   "body": {"data": b64("Is it urgent? Read more. Unsubscribe here.")}}})
+    e.sync()
+    assert "t-nl" not in {o["thread"] for o in _insights(e)["overlooked"]}
 
 
 def test_vip_ranks_first(env):
@@ -89,3 +111,20 @@ def test_playbook_markdown_round_trip(env):
     files = playbook.export_markdown(env.con, env.uid)
     assert {"tone.md", "sender-rules.md", "vip-people.md"} <= set(files)
     assert ("email", "x@y.test", "junk", "noise") in playbook.parse_sender_rules(files["sender-rules.md"])
+
+
+def test_new_mail_after_handled_is_not_handled(raw_env):
+    """Moved to 0. Handled, then the customer writes again: back in Overlooked."""
+    e = raw_env
+    from app.fixtures import HANDLED
+    from app.gmail.fake import b64
+    for i, lab in enumerate(([HANDLED], ["INBOX", "UNREAD"])):
+        e.gm.external_add_message({"id": f"h{i}", "threadId": "t-h", "labelIds": lab, "internalDate": str(1790000000000 + i * 86_400_000),
+                                   "snippet": "x", "payload": {"mimeType": "text/plain", "headers": [
+                                       {"name": "From", "value": "Ines Duarte <ines@ardendental.test>"},
+                                       {"name": "Subject", "value": "Export question"}],
+                                       "body": {"data": b64("Can you confirm the export date?")}}})
+    e.sync()
+    r = _insights(e)
+    o = next(o for o in r["overlooked"] if o["thread"] == "t-h")
+    assert o["state"] == "In Inbox, no reply" and "0. Handled" in o["labels"]

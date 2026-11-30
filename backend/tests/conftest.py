@@ -1,9 +1,11 @@
 import datetime as dt
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
+os.environ.setdefault("EMBED_MODEL", "hash")   # search by meaning without the model download
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app import fixtures, playbook  # noqa: E402

@@ -125,16 +125,24 @@ def build() -> FakeGmail:
 
     # ---------- 4. Overlooked issues ----------
     b.convo("t-ovl-arden", dt.date(2026, 9, 2), "Q3 usage report",
-            [("ines", ["me"], "Hi, can you send the Q3 usage report before our board meeting? It is urgent for us.", 0)], H)
+            [("ines", ["me"], "Hi, can you send the Q3 usage report before our board meeting? It is urgent for us.", 0)], [])
     b.convo("t-ovl-bw", dt.date(2026, 10, 20), "Pricing for 25 users",
             [("tomas", ["me"], "Could you share pricing for 25 users? We need it for budget approval.", 0)], IN)
     b.convo("t-ovl-ines2", dt.date(2026, 11, 2), "Training records concern",
             [("ines", ["me"], "We are concerned that training records are not exporting. Please advise.", 0),
-             ("ines", ["me"], "Any update on this? Our audit is next month.", 120)], H)
+             ("ines", ["me"], "Any update on this? Our audit is next month.", 120)], IN)
+    # Handled in Gmail (moved to 0. Handled) without a written reply: not overlooked, listed apart.
+    # Also a business opportunity for topics and the AI wizard.
+    nb = ("Aubrey Lane", "aubrey@northbeam-capital.test")
+    b.convo("t-opp-northbeam", dt.date(2026, 9, 22), "Northbeam Capital <> Orcanos",
+            [(nb, ["me"], "Thank you for the introduction. We invest in medtech software and would like to learn more "
+                          "about Orcanos. Is there a time that works for a call next week? We would need your 2026 revenue "
+                          "and an NDA before the data room.", 0),
+             (nb, ["me"], "Following up on the call: can you send the deck?", 72)], H)
     # Waiting on them: my request, no answer
     b.convo("t-wait-owen", dt.date(2026, 11, 3), "Renewal date for 2027",
             [("me", ["owen"], "Can you confirm the 2027 renewal date and seat count?", 0),
-             ("me", ["owen"], "Following up: can you confirm the renewal date?", 168)], H)
+             ("me", ["owen"], "Following up: can you confirm the renewal date?", 168)],[])
     # Not overlooked: Rami answered the customer
     b.convo("t-rami-ok", dt.date(2026, 8, 14), "License cost question",
             [("kai", ["me", "rami"], "Can you explain the license cost increase?", 0),
@@ -193,7 +201,10 @@ def build() -> FakeGmail:
     b.msg("t-today-tomas", b.at(dt.date(2026, 11, 10), 9), "tomas", ["me"], "Requirements discovery", "Can we meet?", [HANDLED])
     b.msg("t-today-tomas", b.at(dt.date(2026, 11, 10), 11), "me", ["tomas"], "Re: Requirements discovery", "Yes, Monday?", [])
     b.msg("t-today-tomas", b.at(TODAY, 6, 30), "tomas", ["me"], "Re: Requirements discovery",
-          "Sorry, we need to move. Does Wednesday or Thursday next week work?", ["INBOX"])
+          "Sorry, we need to move. Does Wednesday or Thursday next week work?\n\n"
+          "---------- Forwarded message ---------\nFrom: Petra Novak <petra@meridian-ortho.test>\n"
+          "Date: Mon, Nov 9, 2026 at 8:05 AM\nSubject: Discovery scope\n\n"
+          "Budget is approved until December 18. Please include the labeling team in the discovery meeting.", ["INBOX"])
 
     return FakeGmail(ME, LABELS, b.msgs)
 

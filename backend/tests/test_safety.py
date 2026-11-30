@@ -1,4 +1,4 @@
-"""D12 consent gate + D13 never send. These tests must never be weakened without the user's explicit approval."""
+"""D12 consent gate + D69 send only what the user approves (D13 replaced by the user, 2026-11-30). These tests must never be weakened without the user's explicit approval."""
 import re
 from pathlib import Path
 
@@ -28,10 +28,30 @@ def test_only_guard_calls_write_methods():
     assert not offenders, offenders
 
 
-def test_app_never_sends_email():
-    """No send scope, no send endpoint, no send method — anywhere in backend or frontend."""
-    bad = re.compile(r"auth/gmail\.send|gmail\.send\b|messages/send|drafts/send|messages\.send|drafts\.send|"
-                     r"\bdef\s+(send(_\w+)?|\w+_send(_\w+)?)\(|sendMessage|sendDraft", re.I)
+def _hits(pattern, files=None):
+    """{file name: number of matches} in backend + frontend source."""
+    files = files or _sources() + (list(FRONT.rglob("*.js*")) if FRONT.exists() else [])
+    n = {p.name: len(re.findall(pattern, p.read_text(encoding="utf-8"))) for p in files}
+    return {k: v for k, v in n.items() if v}
+
+
+def test_sending_has_exactly_one_path():
+    """D69: click in Thread.jsx > main.py > sending.approve > guard.deliver > one POST. Nothing else may reach it."""
+    assert _hits(r"messages/send") == {"live.py": 1}
+    assert _hits(r"auth/gmail\.send") == {"auth.py": 1, "live.py": 1}
+    assert _hits(r"\._write_deliver\(") == {"guard.py": 1}
+    assert _hits(r"\.deliver\(") == {"sending.py": 1}
+    assert _hits(r"sending\.approve\(") == {"main.py": 1}
+    assert _hits(r"send/approve") == {"main.py": 1, "Thread.jsx": 1}
+    assert _hits(r"(?m)^\s*(from|import) .*\bsending\b") == {"main.py": 1}
+    assert _hits(r"\bsendNow\b") == {"Thread.jsx": 2}                  # defined once, used by the one button
+    assert _hits(r"outgoing=1|load_outgoing_credentials\(\)|token_send") .keys() <= {"main.py", "Settings.jsx", "auth.py", "live.py"}
+
+
+def test_no_other_send_code():
+    """No drafts.send, no SDK send, no other send function, anywhere in backend or frontend."""
+    bad = re.compile(r"drafts/send|messages\.send|drafts\.send|"
+                     r"\bdef\s+(send(_\w+)?|(?!can_send\()\w+_send(_\w+)?)\(|sendMessage|sendDraft", re.I)
     files = _sources() + (list(FRONT.rglob("*.js*")) if FRONT.exists() else [])
     hits = [f"{p.name}: {m.group(0)}" for p in files for m in bad.finditer(p.read_text(encoding="utf-8"))]
     assert not hits, hits

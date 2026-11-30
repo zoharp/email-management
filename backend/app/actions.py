@@ -2,6 +2,7 @@
 import calendar
 import hashlib
 import json
+import re
 import secrets
 import time
 
@@ -21,11 +22,33 @@ def _h(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _targets(action, msgs, handled_label, eligible_id):
+_EMAIL = re.compile(r"^[^\s@<>,;\"]+@[^\s@<>,;\"]+\.[^\s@<>,;\"]+$")
+
+
+def _emails(xs) -> list[str]:
+    """Recipients the user added to a reply. Plain addresses only; anything else is refused, not guessed."""
+    out = []
+    for x in xs or []:
+        e = str(x).strip().lower()
+        if not _EMAIL.match(e):
+            raise ValueError(f"Not an email address: {str(x)[:80]}")
+        if e not in out:
+            out.append(e)
+    if len(out) > 50:
+        raise ValueError("Add up to 50 people to To and 50 to Cc.")
+    return out
+
+
+def _targets(action, msgs, handled_label, eligible_id, close=False):
     inbox = [m for m in msgs if "INBOX" in m["label_ids"] and handled_label not in m["label_ids"] and m["direction"] == "in"]
     inbox.sort(key=lambda m: -m["internal_ms"])
     if action == "handled":
-        return [m["gmail_message_id"] for m in inbox]
+        ids = [m["gmail_message_id"] for m in inbox]
+        if close:      # Insights (D66): the newest email decides "handled", so it is labelled even when already archived
+            new = max((m for m in msgs if not {"TRASH", "SPAM"} & set(m["label_ids"])), key=lambda m: m["internal_ms"], default=None)
+            if new and new["direction"] == "in" and handled_label not in new["label_ids"] and new["gmail_message_id"] not in ids:
+                ids.insert(0, new["gmail_message_id"])
+        return ids
     if action == "latest":
         return [m["gmail_message_id"] for m in inbox[1:]]
     if action == "trash":
@@ -37,10 +60,25 @@ def _targets(action, msgs, handled_label, eligible_id):
     return []
 
 
+def reply_payload(parent, me, body, reply_all=False, extra_to=None, extra_cc=None):
+    """Recipients, subject and threading of a reply. Shared by drafts and Send, so both go to the same people."""
+    to = [parent["reply_to"] or parent["from_email"]]
+    cc = sorted(set(parent["to_emails"] + parent["cc_emails"]) - {me} - set(to)) if reply_all else []
+    have = {e.lower() for e in to}                                              # added by hand (R68)
+    to += [e for e in _emails(extra_to) if e not in have]
+    have = {e.lower() for e in to}
+    cc = [e for e in cc if e.lower() not in have]                               # To wins over Cc (R100)
+    have |= {e.lower() for e in cc}
+    cc += [e for e in _emails(extra_cc) if e not in have]
+    subj = parent["subject"] if parent["subject"].lower().startswith("re:") else "Re: " + parent["subject"]
+    return {"to": to, "cc": cc, "subject": subj, "body": body,
+            "in_reply_to": parent["rfc_message_id"], "references": parent["rfc_message_id"]}
+
+
 def describe(action, targets, payload):
     n = len(targets)
     if action == "handled":
-        return f"Add “0. Handled”, remove INBOX on {n} message(s): {', '.join(targets)}"
+        return f"Add “0. Handled”, remove INBOX (if there) on {n} message(s): {', '.join(targets)}"
     if action == "latest":
         return f"Add “0. Handled”, remove INBOX on {n} older message(s): {', '.join(targets)}. Newest stays in Inbox."
     if action in ("trash", "trash_thread"):
@@ -54,7 +92,9 @@ def describe(action, targets, payload):
 
 
 def preview(con, adapter, mailbox_id, items, actor):
-    """items: [{gmail_thread_id, action, eligible_message_id, draft_body?, reply_all?, task?}]"""
+    """items: [{gmail_thread_id, action, eligible_message_id, draft_body?, reply_all?, extra_to?, extra_cc?, task?, close?}]"""
+    for it in items:                       # validate before opening the batch
+        _emails(it.get("extra_to")), _emails(it.get("extra_cc"))
     mb = dict(con.execute("SELECT * FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone())
     me = mb["email"].lower()
     token = secrets.token_urlsafe(16)
@@ -70,15 +110,13 @@ def preview(con, adapter, mailbox_id, items, actor):
             real = [m for m in msgs if m["direction"] != "draft"]
             latest = max(real, key=lambda m: m["internal_ms"])
             action = it["action"]
-            targets = _targets(action, real, mb["handled_label_id"], it["eligible_message_id"])
+            targets = _targets(action, real, mb["handled_label_id"], it["eligible_message_id"],
+                               bool(it.get("close")))
             payload = {}
             if action == "reply":
                 parent = next(m for m in real if m["gmail_message_id"] == it["eligible_message_id"])
-                to = [parent["reply_to"] or parent["from_email"]]
-                cc = sorted(set(parent["to_emails"] + parent["cc_emails"]) - {me} - set(to)) if it.get("reply_all") else []
-                subj = parent["subject"] if parent["subject"].lower().startswith("re:") else "Re: " + parent["subject"]
-                payload = {"to": to, "cc": cc, "subject": subj, "body": it.get("draft_body") or "",
-                           "in_reply_to": parent["rfc_message_id"], "references": parent["rfc_message_id"]}
+                payload = reply_payload(parent, me, it.get("draft_body") or "", bool(it.get("reply_all")),
+                                        it.get("extra_to"), it.get("extra_cc"))
             if action == "follow":
                 payload = it.get("task") or {"title": "Follow up: " + real[0]["subject"]}
             tid = con.execute("SELECT id FROM threads WHERE mailbox_id=? AND gmail_thread_id=?",
@@ -92,7 +130,24 @@ def preview(con, adapter, mailbox_id, items, actor):
     return {"batch_id": bid, "confirm_token": token, "expires_in_s": PREVIEW_TTL_S, "items": out}
 
 
-def execute(con, adapter, batch_id, confirm_token, live_writes_allowed, user_id, my_emails):
+def _apply_edits(con, b, bodies):
+    """Draft text the user edited in the check box. Only the body of a reply in this batch, before its first run:
+    recipients, thread and target stay as previewed."""
+    if b["status"] != "previewed":
+        raise ValueError("This batch already ran. Review again to change a draft.")
+    with Tx(con):
+        for gid, body in bodies.items():
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError("A draft is empty.")
+            it = con.execute("SELECT ai.id, ai.payload FROM action_items ai JOIN threads t ON t.id=ai.thread_id "
+                             "WHERE ai.batch_id=? AND ai.action='reply' AND t.gmail_thread_id=?", (b["id"], gid)).fetchone()
+            if not it:
+                raise ValueError("That conversation has no reply draft in this batch.")
+            con.execute("UPDATE action_items SET payload=? WHERE id=?",
+                        (json.dumps({**json.loads(it["payload"]), "body": body}), it["id"]))
+
+
+def execute(con, adapter, batch_id, confirm_token, live_writes_allowed, user_id, my_emails, bodies=None):
     b = con.execute("SELECT * FROM action_batches WHERE id=?", (batch_id,)).fetchone()
     if not b or b["confirm_hash"] != _h(confirm_token or ""):
         raise WritesNotAllowed("Unknown batch or wrong confirm token.")
@@ -105,7 +160,14 @@ def execute(con, adapter, batch_id, confirm_token, live_writes_allowed, user_id,
     if b["status"] == "expired":
         raise WritesNotAllowed("Preview expired. Review again.")
     guard = Guard(adapter, live_writes_allowed)
-    guard.check(True)    # fail fast, before touching anything, if live writes are off
+    kinds = {r[0] for r in con.execute("SELECT action FROM action_items WHERE batch_id=? AND result IN ('pending','failed')",
+                                       (batch_id,))}
+    if kinds & {"handled", "latest", "trash", "trash_thread"}:
+        guard.check(True)        # fail fast, before touching anything, if live label/trash changes are off
+    if "reply" in kinds:
+        guard.check_draft(True)  # drafts: their own permission (D31)
+    if bodies:
+        _apply_edits(con, b, bodies)
     mb = dict(con.execute("SELECT * FROM mailboxes WHERE id=?", (b["mailbox_id"],)).fetchone())
     hl = mb["handled_label_id"]
     con.execute("UPDATE action_batches SET status='running', approved_at=COALESCE(approved_at,strftime('%Y-%m-%dT%H:%M:%SZ','now')) "
@@ -133,7 +195,7 @@ def execute(con, adapter, batch_id, confirm_token, live_writes_allowed, user_id,
                 link = con.execute("SELECT gmail_draft_id FROM draft_links WHERE action_item_id=?", (it["id"],)).fetchone()
                 kw = {k: payload[k] for k in ("to", "cc", "subject", "body", "in_reply_to", "references")}
                 if link:
-                    guard.update_draft(True, link[0], **kw)
+                    guard.update_draft(True, link[0], thread_id=it["gmail_thread_id"], **kw)
                 else:
                     if it["attempts"] > 0 and adapter.list_draft_ids(it["gmail_thread_id"]):
                         known = {r[0] for r in con.execute("SELECT gmail_draft_id FROM draft_links WHERE thread_id=?", (it["thread_id"],))}
