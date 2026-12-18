@@ -13,7 +13,8 @@ Desktop client "email-management scan" · file at `backend\secrets\client_secret
    Audience **Internal** (if greyed out: External, then add yourself under Audience → Test users; the login then
    expires every 7 days) → contact email → agree → **Create**.
 4. **Data Access → Add or remove scopes** → tick only `.../auth/gmail.readonly` → Update → **Save**.
-   (Later write access: `gmail.modify` + `gmail.compose`. **Never** `gmail.send`.)
+   (Later write access: `gmail.modify` + `gmail.compose`. Send from the app: `gmail.send`, D70, only if
+   Google refuses the scope when you click Allow sending.)
 5. **Clients → Create client** → **Desktop app** → name → **untick "Use this client for an AI-powered agent"** →
    Create → **Download JSON** before closing the dialog (the secret is shown once).
 6. Save it as `backend\secrets\client_secret.json` (git-ignored).

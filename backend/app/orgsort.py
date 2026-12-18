@@ -15,10 +15,11 @@ import time
 
 from pydantic import BaseModel, Field
 
+from . import models
+
 from .classify import FREEMAIL
 from .db import Tx
 
-MODEL = os.getenv("ORGSORT_MODEL", "claude-opus-5-5")
 BATCH = 30
 SUBJECTS = 10
 SNIPPET = 140
@@ -351,7 +352,7 @@ def ai_batch(con, user_id, client=None):
     if mine:
         intro += f"<my_instructions>\n{mine}\n</my_instructions>\n"
     resp = client.beta.messages.parse(
-        model=MODEL, max_tokens=8000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+        **models.kw(con, user_id, "orgsort"), max_tokens=8000,
         output_config={"effort": "low"},
         system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
         messages=[{"role": "user", "content": intro + "<companies>\n" + "\n\n".join(blocks) + "\n</companies>\n\nSort each company."}],

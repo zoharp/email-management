@@ -75,6 +75,28 @@ def _split(sql: str):
         raise ValueError("Incomplete SQL statement at end of migration")
 
 
+class ThreadCon:
+    """One connection per thread behind one object (R109). The API's worker threads used to share one sqlite3
+    connection: under parallel requests (app start, a running scan) a query on one thread could see another's
+    half-read cursor or transaction → random 500s on Review / Home. Each thread now opens its own on first use
+    (WAL + busy_timeout let them work side by side). The object itself is shared, so `id(con)` keys stay stable."""
+
+    def __init__(self, path: str):
+        import threading
+        self._path = path
+        self._local = threading.local()
+        self._get()                     # open (and migrate) once now, on the starting thread
+
+    def _get(self):
+        c = getattr(self._local, "con", None)
+        if c is None:
+            c = self._local.con = connect(self._path)
+        return c
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
+
+
 class Tx:
     """with Tx(con): ...  — BEGIN IMMEDIATE / COMMIT / ROLLBACK."""
 

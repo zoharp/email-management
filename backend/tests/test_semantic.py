@@ -72,6 +72,18 @@ def test_api_modes_and_switch(client):
     assert client.post("/api/settings/semantic", json={"enabled": True}).json()["enabled"] is True
 
 
+def test_sort_by_date(client):
+    """Search "Newest first": same matches as Best match (smart / meaning), newest first; exact = newest with every word."""
+    for mode in ("smart", "meaning", "exact"):
+        best = client.get("/api/search", params={"q": "support account", "mode": mode}).json()
+        new = client.get("/api/search", params={"q": "support account", "mode": mode, "sort": "date"}).json()
+        assert best["sort"] == "best" and new["sort"] == "date" and new["results"], mode
+        ms = [x["internal_ms"] for x in new["results"]]
+        assert ms == sorted(ms, reverse=True), mode
+        if mode != "exact":
+            assert {x["gmail_thread_id"] for x in best["results"]} <= {x["gmail_thread_id"] for x in new["results"]}, mode
+
+
 def test_broken_model_download_is_deleted_and_fetched_again(tmp_path, monkeypatch):
     """A cut-off download (bad .onnx) used to stop search by meaning for good; now it heals itself once."""
     import sys

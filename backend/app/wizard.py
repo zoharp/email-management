@@ -70,6 +70,21 @@ Summarise where this topic stands today:
 ## What we promised and whether we kept it
 ## Next steps
 """),
+    ("contract", "Contract, lease or renewal (what to do before it ends)", "Personal", 0, """\
+This topic is about a contract, lease, subscription or service that ends or renews (e.g. a car lease). Arrange it for me:
+## When it ends
+The end / renewal date, the notice period and the last day to act. Bold the dates.
+## What I can do
+Return, extend, buy out, upgrade or change, and what each needs.
+## Money
+Every amount: monthly payment, fees, penalties, buy-out price, offers and until when they run.
+## Who to call
+Each person or office to contact: name, role, phone, email, and what to ask them.
+## Steps and checklist
+What to do, in order, with the date by which.
+## Not in the emails
+What I still need to find out.
+"""),
 ]
 
 SYSTEM = """You help Zohar Peretz, co-founder of Orcanos (compliance and QMS software for medical device makers),

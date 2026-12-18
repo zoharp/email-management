@@ -150,3 +150,21 @@ def test_insights_waiting_and_long_know_the_vip(client, monkeypatch):
                                "WHERE m.person_id=? AND m.direction='in'", (pid,)).fetchall()
     assert {x["thread"] for x in i["long_threads"] if x["vip"]} <= {r[0] for r in wrote}
     assert any(x["vip"] for x in i["long_threads"])
+
+
+def test_topic_labels_for_every_list(client):
+    """R126: a topic added on the conversation, or with Handle, is in the map behind the labels; taken out or deleted, it is gone."""
+    gid = client.get("/api/review?scope=backlog").json()["items"][0]["gmail_thread_id"]
+
+    def titles():
+        return [t["title"] for t in client.get("/api/thread-topics").json().get(gid, [])]
+    before = titles()
+    key = client.post("/api/topics/learn", json={"title": "Card topic", "query": "", "threads": [gid], "use_ai": False}).json()["topic"]["key"]
+    assert titles() == sorted(before + ["Card topic"])
+    client.post("/api/handling", json={"gmail_thread_id": gid, "topic": "Card topic two"})
+    assert titles() == sorted(before + ["Card topic", "Card topic two"])
+    client.post(f"/api/topics/{key}/threads", json={"gmail_thread_id": gid, "remove": True})
+    assert titles() == sorted(before + ["Card topic two"])
+    client.delete("/api/topics/card-topic")
+    client.delete("/api/topics/card-topic-two")
+    assert titles() == before

@@ -6,7 +6,7 @@ import re
 from zoneinfo import ZoneInfo
 
 from .analysis import CONCERN, REQUEST
-from . import analysis, assistant, charges, handling, reminders, summaries
+from . import analysis, assistant, charges, handling, recipients, reminders, sales, summaries
 from .classify import machine_mail
 from .playbook import Rules
 
@@ -35,6 +35,28 @@ def replied_any(msgs) -> bool:
     return any(m["direction"] == "out" for m in msgs)
 
 
+NOT_A_REPLY = re.compile(r"^\s*(fwd?\s*:|automatic reply\b|auto[- ]?reply\b|out of office\b)", re.I)
+
+
+def my_reply(con, newest, later, handled_label, is_internal):
+    """My newest email after `newest` that answers it, wherever it was sent from (Gmail app, phone, this app); else None.
+    An answer goes to the sender (Reply-To, or another address of theirs) or to an outside person who was on the email. A forward or an
+    email to somebody else is not one, and neither is a reply with newer mail still waiting in the Inbox."""
+    addrs = lambda m: {e.lower() for e in json.loads(m["to_emails"] or "[]") + json.loads(m["cc_emails"] or "[]")}  # noqa: E731
+    them = {e.lower() for e in (newest["from_email"], newest["reply_to"]) if e}
+    if newest["person_id"]:
+        them |= {r[0].lower() for r in con.execute("SELECT email FROM person_emails WHERE person_id=?", (newest["person_id"],))}
+    sent = [m for m in later if m["direction"] == "out"]
+    mine = {m["from_email"].lower() for m in sent if m["from_email"]}
+    them = (them | {e for e in addrs(newest) if not is_internal(e)}) - mine
+    for m in reversed(sent):
+        if not NOT_A_REPLY.match(m["subject"] or "") and addrs(m) & them:
+            waiting = [x for x in later if x["direction"] == "in" and x["internal_ms"] > m["internal_ms"]
+                       and "INBOX" in (x["labels"] or "").split(",")]
+            return None if waiting else m
+    return None
+
+
 def day_window(day: dt.date, tz: str) -> tuple[int, int]:
     """Local calendar day -> [start, end) epoch ms; DST-safe because each midnight is localized separately."""
     Z = ZoneInfo(tz)
@@ -49,15 +71,15 @@ def _mailbox(con, mailbox_id):
 
 
 def eligible(con, mailbox_id, start_ms, end_ms):
-    """Inbox messages in the window without the Handled label, grouped by thread. Returns {thread_id: [gmail ids newest first]}."""
-    mb = _mailbox(con, mailbox_id)
-    hl = mb["handled_label_id"] or "__none__"
+    """Inbox messages in the window without the Handled label, grouped by thread. Returns {thread_id: [gmail ids newest first]}.
+    Mail already in Trash / Spam or moved to Handled (in the app or in Gmail) is left out (R148). Inbox wins (R216): an
+    email moved back to the Inbox in Gmail keeps the 0. Handled label there, and is shown again."""
     rows = con.execute(
         "SELECT m.thread_id, m.gmail_message_id FROM messages m "
         "WHERE m.mailbox_id=? AND m.internal_ms>=? AND m.internal_ms<? AND m.direction='in' "
         "AND EXISTS (SELECT 1 FROM message_labels l WHERE l.message_id=m.id AND l.label_id='INBOX') "
-        "AND NOT EXISTS (SELECT 1 FROM message_labels l WHERE l.message_id=m.id AND l.label_id=?) "
-        "ORDER BY m.internal_ms DESC", (mailbox_id, start_ms, end_ms, hl)).fetchall()
+        "AND NOT EXISTS (SELECT 1 FROM message_labels l WHERE l.message_id=m.id AND l.label_id IN ('TRASH','SPAM')) "
+        "ORDER BY m.internal_ms DESC", (mailbox_id, start_ms, end_ms)).fetchall()
     out = {}
     for tid, gid in rows:
         out.setdefault(tid, []).append(gid)
@@ -72,7 +94,7 @@ def _has_draft(con, thread_id, newest) -> bool:
         (thread_id, newest["gmail_message_id"], thread_id, newest["internal_ms"])).fetchone())
 
 
-def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, internal_domains):
+def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, internal_domains, mine=frozenset()):
     t = dict(con.execute("SELECT t.*, o.kind, o.name org FROM threads t LEFT JOIN organizations o ON o.id=t.org_id "
                          "WHERE t.id=?", (thread_id,)).fetchone())
     msgs = [dict(r) for r in con.execute(
@@ -88,6 +110,15 @@ def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, i
     is_internal = lambda e: (e or "").rsplit("@", 1)[-1] in internal_domains  # noqa: E731
     concern = bool(CONCERN.search(text))
     older = eligible_ids[1:]
+    # In To = written to me; only in Cc (or a group / Bcc) = one priority lower, unless VIP (R173, D88)
+    my_role = recipients.role(newest["to_emails"], newest["cc_emails"], mine) if mine else None
+    side = my_role in ("cc", "other") and not vip
+    lower = lambda p: {"P1": "P2", "P2": "P3"}.get(p, p) if side else p  # noqa: E731
+    asked = {"cc": "A question in an email where you are only in Cc.",
+             "other": "A question in an email sent to a group or list, not to you by name."}.get(my_role, "Direct question to you.")
+
+    handled_label = _mailbox(con, mailbox_id)["handled_label_id"]
+    answer = my_reply(con, newest, later, handled_label, is_internal)
 
     def out(action, reason, priority="P3", nxt=None, owner=None):
         return {"disposition": action, "reason": reason, "priority": priority, "next_action": nxt, "owner": owner}
@@ -106,6 +137,11 @@ def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, i
         r = out(rule, "Your Playbook sender rule says " + ("move to Handled." if rule == "handled" else "Trash."))
     elif rule == "junk" and not replied:
         r = out("trash", "Your Playbook sender rule says junk.")
+    elif answer:       # before the junk marks and drafts: the app's own draft link stays after you send it from Gmail (D75)
+        asked = REQUEST.search(answer["body_text"] or "")
+        r = out("handled", "Already replied: you answered this email."
+                + (" You asked something back, so it shows in Insights → Waiting on them after 3 days without an answer."
+                   if asked and kind != "internal" else ""))
     elif excluded in ("promo", "bulk", "rule_junk"):
         r = out("trash", "Newsletter or promotion. Nobody on our side ever replied.")
     elif excluded in ("auto", "repeat_older"):
@@ -115,9 +151,9 @@ def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, i
     elif later and any(m["direction"] == "out" for m in later):
         mine = [m for m in later if m["direction"] == "out"][-1]
         if REQUEST.search(mine["body_text"] or ""):
-            r = out("keep", "You already replied and asked something back. Waiting on them.", "P3", "Revisit if no answer in 3 days.")
+            r = out("keep", "You wrote to someone else about this and asked something. Waiting on them.", "P3", "Revisit if no answer in 3 days.")
         else:
-            r = out("handled", "You already replied after this message.")
+            r = out("handled", "You forwarded it or wrote to someone else after this message.")
     elif later and any(is_internal(m["from_email"]) for m in later):
         who = next(m["from_name"] for m in later if is_internal(m["from_email"]))
         r = out("handled", f"{who} already answered after this message.", owner=who)
@@ -132,10 +168,11 @@ def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, i
         r = out("keep", "Sent by a machine or a mailing list, so nothing to answer. Your call.", "P3")
     elif REQUEST.search(text):
         p = "P1" if vip or (kind in REAL_KINDS and concern) or kind == "customer" else "P2"
-        r = out("reply", ("VIP. " if vip else "") + "Direct question to you. No reply in this thread yet.", p,
+        r = out("reply", ("VIP. " if vip else "") + asked + " No reply in this thread yet.", lower(p),
                 "Reply to " + (newest["from_name"] or newest["from_email"]) + ".", "Zohar")
     elif kind in REAL_KINDS or vip:
-        r = out("follow", "From a " + (kind if not vip else "VIP") + " with no clear question. Check if a next step is needed.", "P2")
+        r = out("follow", "From a " + (kind if not vip else "VIP") + " with no clear question. Check if a next step is needed."
+                + (" You are only in Cc." if my_role == "cc" and not vip else ""), lower("P2"))
     else:
         r = out("keep", "No rule matched. Your call.", "P3")
     # Only the last three branches read the content; a receipt may turn them into Handled (run_review)
@@ -148,23 +185,46 @@ def recommend(con, user_id, mailbox_id, thread_id, eligible_ids, rules: Rules, i
         r["latest_activity"] = {"from": latest["from_name"], "direction": latest["direction"], "ms": latest["internal_ms"]}
     labels = set((newest["labels"] or "").split(","))
     # Everything older still in the Inbox, also from before the window: what "Keep latest" would move (actions._targets)
-    handled_label = _mailbox(con, mailbox_id)["handled_label_id"]
-    in_inbox = [m for m in msgs if m["direction"] == "in" and "INBOX" in (m["labels"] or "").split(",")
-                and handled_label not in (m["labels"] or "").split(",")]
+    in_inbox = [m for m in msgs if m["direction"] == "in" and "INBOX" in (m["labels"] or "").split(",")]
+    # Files of every email in the conversation, newest first (R196). None = saved before lists were kept: the card asks
+    # Gmail once when it is shown (Attachments.jsx).
+    files = [{"message_id": m["gmail_message_id"], "from": m["from_name"] or m["from_email"], "ms": m["internal_ms"],
+              "files": None if m.get("attachments") is None else json.loads(m["attachments"])}
+             for m in reversed(msgs)]
+    files = [f for f in files if f["files"] is None or f["files"]]
     starred = [m for m in msgs if "STARRED" in (m["labels"] or "").split(",")]
     star = analysis.star_types((starred[-1]["labels"] or "").split(","))[0] if starred else None
     return {**r, "thread_id": thread_id, "gmail_thread_id": t["gmail_thread_id"], "subject": t["subject"],
-            "org": t["org"], "org_id": t["org_id"], "kind": kind, "vip": vip,
+            "org": t["org"], "org_id": t["org_id"], "kind": kind, "vip": vip, "my_role": my_role,
+            "rcpt": recipients.listing(con, newest["to_emails"], newest["cc_emails"], mine),
             "from": newest["from_name"], "from_email": newest["from_email"], "date_ms": newest["internal_ms"],
-            "unread": "UNREAD" in labels, "star": star, "messages": len(msgs), "older_inbox": max(0, len(in_inbox) - 1), "summary": (newest["snippet"] or text)[:280],
-            "body": text, **summaries.plain(t["subject"], text, t["excluded"]), "eligible_message_id": eligible_ids[0], "older_eligible_ids": older, "revision": t["revision"], "latest_message_id": t["latest_message_id"]}
+            "unread": "UNREAD" in labels, "replied_ms": answer["internal_ms"] if answer else None, "star": star, "messages": len(msgs), "older_inbox": max(0, len(in_inbox) - 1), "summary": (newest["snippet"] or text)[:280],
+            "body": text, **summaries.plain(t["subject"], text, t["excluded"]), "eligible_message_id": eligible_ids[0], "older_eligible_ids": older, "attachments": files, "revision": t["revision"], "latest_message_id": t["latest_message_id"]}
 
 
 PRIO = {"P1": 0, "P2": 1, "P3": 2}
+ROLE_RANK = {"cc": 1, "other": 2}       # same priority: To first, then Cc, then group / Bcc
 
 
-def run_review(con, user_id, mailbox_id, start_ms, end_ms, scope="today", internal_domains=(), today=None):
+CHOICES = ("reply", "follow", "keep", "latest", "handled", "trash")
+
+
+def save_choice(con, user_id, mailbox_id, gmail_thread_id, message_id, action):
+    """The action picked on a card. App state only; it runs only through Review actions and the user's approval."""
+    if action not in CHOICES:
+        raise ValueError("Unknown action")
+    t = con.execute("SELECT m.thread_id FROM messages m JOIN threads t ON t.id=m.thread_id "
+                    "WHERE t.mailbox_id=? AND t.gmail_thread_id=? AND m.gmail_message_id=?",
+                    (mailbox_id, gmail_thread_id, message_id)).fetchone()
+    if not t:
+        raise ValueError("Unknown conversation")
+    con.execute("INSERT OR REPLACE INTO review_choices(user_id,thread_id,message_id,action) VALUES (?,?,?,?)",
+                (user_id, t[0], message_id, action))
+
+
+def run_review(con, user_id, mailbox_id, start_ms, end_ms, scope="today", internal_domains=(), today=None, my_emails=()):
     rules = Rules(con, user_id)
+    addrs = recipients.my_addresses(con, mailbox_id, my_emails)     # mine = my handling, below
     mb = _mailbox(con, mailbox_id)
     groups = eligible(con, mailbox_id, start_ms, end_ms)
     run = con.execute("INSERT INTO review_runs(mailbox_id,scope,timezone,window_start_ms,window_end_ms,coverage,status) "
@@ -183,15 +243,21 @@ def run_review(con, user_id, mailbox_id, start_ms, end_ms, scope="today", intern
             tasks.setdefault(k["thread_id"], {"id": k["id"], "status": k["status"], "title": k["title"]})
     dates = reminders.for_threads(con, user_id, groups, today or dt.date.today())
     money = charges.for_threads(con, user_id, groups)
+    selling = sales.for_threads(con, user_id, gids.values())         # Sales? on the card (R165)
     helper = assistant.review_suggestions(con, user_id, list(groups))   # the assistant's suggested Gmail steps (017)
+    picks = {r["thread_id"]: r for r in con.execute("SELECT * FROM review_choices WHERE user_id=?", (user_id,))}
     for tid, ids in groups.items():
-        r = recommend(con, user_id, mailbox_id, tid, ids, rules, set(internal_domains))
+        r = recommend(con, user_id, mailbox_id, tid, ids, rules, set(internal_domains), addrs)
         h = mine.get(r["gmail_thread_id"])
         handling.apply_to(r, h, None if h else handling.match(types, r["from_email"], r["subject"], r["body"]))
         assistant.apply_to_review(r, helper.get(tid), bool(h))
         r["task"] = tasks.get(tid)
+        pick = picks.get(tid)       # a newer email = a new decision
+        r["choice"] = pick["action"] if pick and pick["message_id"] == r["eligible_message_id"] \
+            and not (pick["action"] == "reply" and r["replied_ms"]) else None      # answered since: nothing left to draft
         r["reminder"] = dates.get(tid)
         r["charge"] = money.get(tid)
+        r["sales"] = selling.get(r["gmail_thread_id"])
         # A delivery / trip is something to wait for, not to answer (an order confirmation is not a question)
         if (r["disposition"] == "reply" or (r["newsletter"] and r["disposition"] == "trash" and not r.get("assistant"))) and r["reminder"] and r["reminder"]["kind"] in ("delivery", "travel"):
             r["disposition"] = "keep"
@@ -223,7 +289,7 @@ def run_review(con, user_id, mailbox_id, start_ms, end_ms, scope="today", intern
         c = have.get(r["thread_id"])
         if c and c["latest_message_id"] == r["latest_message_id"]:
             r.update(topic=c["topic"], gist=c["gist"], engine=c["engine"])
-    recs.sort(key=lambda r: (PRIO[r["priority"]], -r["date_ms"]))
+    recs.sort(key=lambda r: (PRIO[r["priority"]], ROLE_RANK.get(r["my_role"], 0), -r["date_ms"]))
     counts = {}
     for r in recs:
         counts[r["disposition"]] = counts.get(r["disposition"], 0) + 1

@@ -1,7 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { api, post } from './lib.js'
+import SearchBox from './SearchBox.jsx'
+import { api, post, syncBody } from './lib.js'
 import { loadStars } from './Star.jsx'
+import { loadTopicTags } from './TopicTag.jsx'
+import { loadCustomerTags } from './CustomerTag.jsx'
+import { loadRoleTags } from './RoleTag.jsx'
 import { BackBar, go, useTrail } from './nav.jsx'
+import { attachPearl } from './pearl.js'
+import './pearl.css'
+import { ActionProblem } from './ActionJobs.jsx'
+import { TopicJobs } from './TopicJobs.jsx'
 import Home from './screens/Home.jsx'
 import Review from './screens/Review.jsx'
 import Thread from './screens/Thread.jsx'
@@ -13,6 +21,7 @@ import Search from './screens/Search.jsx'
 import { Topics, Topic } from './screens/Topics.jsx'
 import Playbook from './screens/Playbook.jsx'
 import Knowledge from './screens/Knowledge.jsx'
+import Sources from './screens/Sources.jsx'
 import { Settings, Activity, ReleaseNotesScreen, isNewVersion } from './screens/Settings.jsx'
 import Help from './screens/Help.jsx'
 import Usage, { UsageTile } from './screens/Usage.jsx'
@@ -29,8 +38,8 @@ export { go }
 
 const NAV = [
   ['Daily', [['home', 'Home'], ['review', 'Review'], ['insights', 'Insights'], ['tasks', 'Tasks'], ['assistant', 'My assistant'], ['search', 'Search']]],
-  ['Relationships', [['orgs', 'Customers'], ['people', 'People'], ['peoplestats', 'People dashboard']]],
-  ['Learning', [['topics', 'Topics'], ['playbook', 'Playbook'], ['activity', 'Activity'], ['usage', 'Claude usage'], ['settings', 'Settings'], ['help', 'Help']]],
+  ['Relationships', [['orgs', 'Customers'], ['prospects', 'Prospects'], ['people', 'People'], ['peoplestats', 'People dashboard']]],
+  ['Learning', [['topics', 'Topics'], ['sources', 'Data sources'], ['playbook', 'Playbook'], ['activity', 'Activity'], ['usage', 'Claude usage'], ['settings', 'Settings'], ['help', 'Help']]],
 ]
 const BOTTOM = [['home', 'Home', 'M4 11l8-7 8 7v9h-5v-6H9v6H4z'], ['review', 'Review', 'M4 6h16M4 12h16M4 18h10'], ['insights', 'Insights', 'M12 3v18M5 10v11M19 14v7'],
   ['tasks', 'Tasks', 'M5 12l4 4L19 6'], ['orgs', 'Customers', 'M4 20V8l8-4 8 4v12M9 20v-6h6v6'], ['more', 'More', 'M5 12h.01M12 12h.01M19 12h.01']]
@@ -57,30 +66,48 @@ function StatusLights({ status }) {
   </button>
 }
 
+// Menu sections fold (click the section name); folded ones are remembered on this device.
+// The open screen's section always shows, so the current page is never hidden.
+const FOLD_KEY = 'om-nav-folded'
+function useFolded() {
+  const [f, setF] = useState(() => { try { return JSON.parse(localStorage.getItem(FOLD_KEY)) || {} } catch { return {} } })
+  const toggle = (sec) => setF((o) => { const n = { ...o, [sec]: !o[sec] }; try { localStorage.setItem(FOLD_KEY, JSON.stringify(n)) } catch { /* private mode */ } return n })
+  return [f, toggle]
+}
+
 function NavList({ active, status, onPick }) {
+  const [folded, toggle] = useFolded()
   return <>
-    {NAV.map(([sec, items]) => <div key={sec}>
-      <div className="navsec">{sec}</div>
-      {items.map(([k, label]) => <button key={k} className={'nav' + (active === k ? ' on' : '')} onClick={() => { go('/' + k); onPick && onPick() }}>
-        <span>{label}</span>{k === 'review' && status?.reviewCount != null && <span className="navcount">{status.reviewCount}</span>}
-      </button>)}
-    </div>)}
-    {status && <UsageTile onPick={onPick} />}
-    {status && <div className="acct">
-      <div className="acctmail">{status.email}</div>
-      {lights(status).map(([name, color, tip, state, detail]) => <div key={name} className="acctlight" title={tip}>
-        <span className={'dot ' + color} aria-hidden="true" />
-        <div><div><b>{name}</b> <span className={'acctstate ' + color}>{state}</span></div>
-          {detail && <div className="acctdetail">{detail}</div>}</div>
-      </div>)}
+    <div className="navlist">
+    {NAV.map(([sec, items]) => {
+      const shut = !!folded[sec]
+      return <div key={sec} className="navgroup">
+        <button type="button" className="navsec" aria-expanded={!shut} title={shut ? 'Show this section' : 'Fold this section'} onClick={() => toggle(sec)}>
+          <span>{sec}</span><span className={'navfold' + (shut ? ' shut' : '')} aria-hidden="true">▾</span></button>
+        {items.filter(([k]) => !shut || k === active).map(([k, label]) => <button key={k} className={'nav' + (active === k ? ' on' : '')} onClick={() => { go('/' + k); onPick && onPick() }}>
+          <span>{label}</span>{k === 'review' && status?.reviewCount != null && <span className="navcount">{status.reviewCount}</span>}
+        </button>)}
+      </div>
+    })}
+    </div>
+    {status && <div className="navfoot">
+    <UsageTile onPick={onPick} />
+    <div className="acct">
       <div className="acctfacts">
         <div>{Number(status.kept_threads || 0).toLocaleString()} conversations</div>
         {status.timezone && <div>{status.timezone}</div>}
         <div>{status.gmail_can_send ? 'Sends only what you approve' : 'Sending is off'}</div>
       </div>
       <button className="lnk verlink" onClick={() => { go('/releases'); onPick && onPick() }}>v{status.version} · Release notes{isNewVersion(status.version) && <span className="newtag">New</span>}</button>
+    </div>
     </div>}
   </>
+}
+
+// Logo, app name and the signed-in mailbox, top left of the side menu and the phone drawer
+function Brand({ status }) {
+  return <div className="sidebrand"><div className="brand"><Logo /> Orcanos Mail</div>
+    {status?.email && <div className="brandmail" title="Signed-in mailbox">{status.email}</div>}</div>
 }
 
 function Login({ onDone, err: err0 }) {
@@ -117,12 +144,25 @@ function ago(iso) {
 function SyncBar({ onFinished }) {
   const [st, setSt] = useState(null); const [err, setErr] = useState(''); const [pending, setPending] = useState(false)
   const was = useRef(false); const seen = useRef()
+  // panel at the top right for scans the user started (Scan now, Scan earlier mail): progress, then the result
+  const [panel, setPanel] = useState(null)   // null | 'run' | 'done'
+  const hideT = useRef()
   const poll = () => api('/sync').then((x) => {
     setSt(x)
-    if (x.last_sync_at !== seen.current || (was.current && !x.running)) { seen.current = x.last_sync_at; loadStars() }
-    if (was.current && !x.running) {
+    if (x.running && ['button', 'earlier'].includes(x.trigger)) { clearTimeout(hideT.current); setPanel('run') }
+    else if (!x.running) setPanel((p) => {
+      if (p !== 'run') return p
+      clearTimeout(hideT.current); hideT.current = setTimeout(() => setPanel(null), 10000); return 'done'
+    })
+    // An automatic update can start and end between two polls (30 s apart): a newer last_sync_at counts as one finished
+    const missed = seen.current !== undefined && x.last_sync_at !== seen.current && !x.running && !was.current
+    if (x.last_sync_at !== seen.current || (was.current && !x.running)) { seen.current = x.last_sync_at; loadStars(); loadTopicTags(); loadCustomerTags(); loadRoleTags() }
+    if ((was.current || missed) && !x.running) {
       const changed = x.last_result && (x.last_result.new || x.last_result.updated || x.last_result.threads)
-      if (x.trigger === 'auto') { if (changed) setPending(true) } else onFinished()
+      window.dispatchEvent(new Event('om-synced'))      // Review drops what was moved to Trash / Handled meanwhile (R148)
+      if (x.trigger === 'auto') { if (changed) setPending(true) }
+      else if (x.trigger === 'review') { if (x.last_result?.new) setPending(true) }   // opened Review: only new mail asks for Show
+      else onFinished()
     }
     was.current = x.running
   }).catch(() => {})
@@ -130,24 +170,42 @@ function SyncBar({ onFinished }) {
   useEffect(() => { const f = () => { was.current = true; poll() }; window.addEventListener('om-sync', f); return () => window.removeEventListener('om-sync', f) }, [])
   if (!st) return null
   if (st.gmail_connected === false) return <a className="syncbar warn" href="/api/auth/google?gmail=1" title="Lets the app read your Gmail (read-only) so it can update by itself">Connect Gmail</a>
-  const scan = () => { setErr(''); post('/sync', {}).then((x) => { setSt(x); was.current = true }).catch((x) => setErr(x.message)) }
-  if (st.running) {
-    const n = st.total ? `${st.read} of ${st.total}` : st.read ? `${st.read} read` : ''
-    return <div className="syncbar" role="status" aria-live="polite" title={st.note || st.phase}>
-      <span className="spin" aria-hidden="true" /><span className="syncwide">{st.phase || 'Scanning'}{n && ` · ${n}`}{st.note && ' · Google asked to slow down'}</span>
-      <span className="syncnarrow">{n || 'Scanning'}</span>
-    </div>
+  const scan = () => {
+    setErr(''); clearTimeout(hideT.current); setPanel('run')
+    post('/sync', syncBody()).then((x) => { setSt(x); was.current = true }).catch((x) => { setErr(x.message); setPanel('done') })
   }
-  if (pending) return <div className="syncbar"><span className="syncwide">New mail arrived</span>
-    <button className="btn2 small" onClick={() => { setPending(false); onFinished() }}>Show</button></div>
   const r = st.last_result
   const said = st.error || err || (r ? (r.kind === 'update' ? (r.new ? `${r.new} new · ${r.updated} updated` : r.changed ? `${r.changed} updated` : 'No changes') : r.kind === 'earlier' ? `${r.threads} earlier conversations read` : `${r.threads} read`) : '')
-  return <div className={'syncbar' + (st.error || err ? ' warn' : '')} title={said}>
+  const close = () => { clearTimeout(hideT.current); setPanel(null) }
+  const pct = st.running && st.total ? Math.min(100, Math.round((st.read / st.total) * 100)) : null
+  const box = panel && <div className={'scanpanel' + (panel === 'done' && (st.error || err) ? ' warn' : panel === 'done' ? ' ok' : '')} role="status" aria-live="polite">
+    {panel === 'run' ? <>
+      <div className="scanrow"><span className="spin" aria-hidden="true" /><b>{st.running ? (st.phase || 'Scanning') : 'Starting the scan…'}</b></div>
+      <div className="meta">{st.total ? `${st.read} of ${st.total} conversations` : st.read ? `${st.read} conversations read` : 'Checking Gmail for changes'}
+        {st.new > 0 && ` · ${st.new} new`}{st.failed > 0 && ` · ${st.failed} failed`}</div>
+      <div className={'scanprog' + (pct === null ? ' any' : '')}><i style={pct === null ? undefined : { width: pct + '%' }} /></div>
+      {st.note && <div className="meta">Google asked to slow down: waiting a moment.</div>}
+    </> : <>
+      <div className="scanrow"><b>{st.error || err ? 'Scan stopped' : 'Scan done'}</b>
+        <button className="toastx" aria-label="Dismiss message" onClick={close}>✕</button></div>
+      <div className="meta">{said || 'No changes'}</div>
+    </>}
+  </div>
+  if (st.running) {
+    const n = st.total ? `${st.read} of ${st.total}` : st.read ? `${st.read} read` : ''
+    return <><div className="syncbar" role="status" aria-live="polite" title={st.note || st.phase}>
+      <span className="spin" aria-hidden="true" /><span className="syncwide">{st.phase || 'Scanning'}{n && ` · ${n}`}{st.note && ' · Google asked to slow down'}</span>
+      <span className="syncnarrow">{n || 'Scanning'}</span>
+    </div>{box}</>
+  }
+  if (pending) return <><div className="syncbar"><span className="syncwide">New mail arrived</span>
+    <button className="btn2 small" onClick={() => { setPending(false); onFinished() }}>Show</button></div>{box}</>
+  return <>{box}<div className={'syncbar' + (st.error || err ? ' warn' : '')} title={said}>
     <span className="syncwide">Updated {ago(st.last_sync_at)}{said && ` · ${said}`}</span>
     <button className="btn2 small" onClick={scan} aria-label="Scan Gmail now">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" /></svg>
       <span>Scan now</span></button>
-  </div>
+  </div></>
 }
 
 // Google sends the browser back to /?code=...&state=... — finish the sign-in, then clean the address bar.
@@ -167,27 +225,28 @@ export default function App() {
   const [q, setQ] = useState('')
   const load = () => api('/status').then((s) => { setStatus(s); setNeedLogin(false) }).catch(() => {})
   useEffect(() => { finishing.then((e) => { setLoginErr(e); load() }); const f = () => setNeedLogin(true); window.addEventListener('om-auth', f); return () => window.removeEventListener('om-auth', f) }, [])
+  // a company page tells the side menu its type: a prospect marks Prospects, not Customers
+  const [orgKind, setOrgKind] = useState(null)
+  useEffect(() => { const f = (e) => setOrgKind(e.detail); window.addEventListener('om-org-kind', f); return () => window.removeEventListener('om-org-kind', f) }, [])
+  // the page's own scrollbar, on every screen (R122)
+  useEffect(() => (needLogin ? undefined : attachPearl({ root: document.querySelector('.main'), top: () => document.querySelector('.topwrap')?.getBoundingClientRect().bottom || 0 })), [needLogin])
   if (needLogin) return <Login onDone={load} err={loginErr} />
-  const active = SCREEN_OF[r.screen] || r.screen
+  const active = r.screen === 'org' && orgKind === 'prospect' ? 'prospects' : SCREEN_OF[r.screen] || r.screen
   const P = { status, param: r.param, q: r.q, reload: load }
   const screens = {
-    home: <Home {...P} />, review: <Review {...P} />, thread: <Thread {...P} />, insights: <Insights {...P} />, orgs: <Orgs {...P} />, org: <Org {...P} />,
-    people: <People {...P} />, person: <Person {...P} />, peoplestats: <PeopleStats {...P} />, tasks: <Tasks {...P} />, search: <Search {...P} />, topics: <Topics {...P} />, topic: <Topic {...P} />, knowledge: <Knowledge {...P} />,
+    home: <Home {...P} />, review: <Review {...P} />, thread: <Thread {...P} />, insights: <Insights {...P} />, orgs: <Orgs key="orgs" {...P} />, prospects: <Orgs key="prospects" {...P} start="prospect" />, org: <Org {...P} />,
+    people: <People {...P} />, person: <Person {...P} />, peoplestats: <PeopleStats {...P} />, tasks: <Tasks {...P} />, search: <Search {...P} />, topics: <Topics {...P} />, topic: <Topic {...P} />, knowledge: <Knowledge {...P} />, sources: <Sources key="sources" {...P} />,
     playbook: <Playbook {...P} />, activity: <Activity {...P} />, usage: <Usage {...P} />, assistant: <Assistant {...P} />, settings: <Settings {...P} />, help: <Help {...P} />, releases: <ReleaseNotesScreen {...P} />,
   }
   return <div className="app">
-    <nav className="side" aria-label="Main"><div className="brand" style={{ padding: '4px 8px 10px' }}><Logo /> Orcanos Mail</div><NavList active={active} status={status} /></nav>
+    <nav className="side" aria-label="Main"><Brand status={status} /><NavList active={active} status={status} /></nav>
     <div className="main">
       <div className="topwrap">
       <div className="topbar">
         <button className="iconbtn menubtn" aria-label="Menu" onClick={() => setDrawer(true)}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg></button>
         <div className="brand"><Logo /></div>
-        <form className="searchbox" role="search" onSubmit={(e) => { e.preventDefault(); if (q.trim()) go('/search?q=' + encodeURIComponent(q.trim())) }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#6B6580" strokeWidth="2" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
-          <label className="sr" htmlFor="gq">Search mail</label>
-          <input id="gq" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search all mail — words, from:, account:" enterKeyHint="search" />
-        </form>
+        <SearchBox q={q} setQ={setQ} onSubmit={() => { if (q.trim()) go('/search?q=' + encodeURIComponent(q.trim())) }} />
         {status && <StatusLights status={status} />}
         {status && <SyncBar onFinished={() => { load(); setFresh((n) => n + 1) }} />}
       </div>
@@ -201,8 +260,10 @@ export default function App() {
       {BOTTOM.map(([k, label, d]) => <button key={k} className={active === k ? 'on' : ''} onClick={() => (k === 'more' ? setDrawer(true) : go('/' + k))}>
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d={d} /></svg>{label}</button>)}
     </nav>
+    <TopicJobs />
+    <ActionProblem />
     {drawer && <div className="drawer" onClick={() => setDrawer(false)}>
-      <nav aria-label="Menu" onClick={(e) => e.stopPropagation()}><div className="brand" style={{ padding: '4px 8px' }}><Logo /> Orcanos Mail</div>
+      <nav aria-label="Menu" onClick={(e) => e.stopPropagation()}><Brand status={status} />
         <NavList active={active} status={status} onPick={() => setDrawer(false)} /></nav>
     </div>}
   </div>
@@ -210,19 +271,32 @@ export default function App() {
 
 // Short on-screen help. Dismissed hints stay hidden (per device); Help screen lists everything.
 // Priority badge; P1 gets the flag so high priority stands out in every list
-export function Prio({ p }) {
-  return p === 'P1' ? <span className="P1 hi" title="High priority">⚑ P1</span> : <span className={p}>{p}</span>
+// `knot` = a name: a P1 also becomes a red knot on the page's pearl scrollbar (pearl.js)
+export function Prio({ p, knot }) {
+  return p === 'P1' ? <span className="P1 hi" data-pearl={knot || undefined} title="High priority">⚑ P1</span> : <span className={p}>{p}</span>
 }
 
+// Short on-screen help: a small ⓘ that is always there; mouse over (tap on a phone) opens a white card.
+// Put it inside the page title (<h1>… <Hint/></h1>) or next to the section it explains. `id` names it for tests.
 export function Hint({ id, children }) {
-  const k = 'om-hint-' + id
-  const [hidden, setHidden] = useState(() => localStorage.getItem(k) === '1')
-  if (hidden) return null
-  return <div className="hint" role="note">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C35A8" strokeWidth="2" aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }}><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
-    <span>{children}</span>
-    <button aria-label="Hide this hint" onClick={() => { localStorage.setItem(k, '1'); setHidden(true) }}>✕</button>
-  </div>
+  const [open, setOpen] = useState(false)
+  const [pinned, setPinned] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => {
+    if (!pinned) return
+    const off = (e) => { if (!ref.current?.contains(e.target)) { setPinned(false); setOpen(false) } }
+    const esc = (e) => { if (e.key === 'Escape') { setPinned(false); setOpen(false) } }
+    document.addEventListener('pointerdown', off); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('pointerdown', off); document.removeEventListener('keydown', esc) }
+  }, [pinned])
+  return <span className="hint" data-hint={id} ref={ref}
+    onMouseEnter={() => setOpen(true)} onMouseLeave={() => { if (!pinned) setOpen(false) }}>
+    <button type="button" className="hint-i" aria-label="What is this?" aria-expanded={open}
+      onClick={() => { const p = !pinned; setPinned(p); setOpen(p) }} onFocus={() => setOpen(true)} onBlur={() => { if (!pinned) setOpen(false) }}>
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" /></svg>
+    </button>
+    {open && <span className="hint-card" role="tooltip">{children}</span>}
+  </span>
 }
 
 export function Loading({ err }) {

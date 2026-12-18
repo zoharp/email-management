@@ -91,8 +91,8 @@ export function useTitle(title) {
 }
 
 const NAMES = {
-  home: 'Home', review: 'Review', insights: 'Insights', tasks: 'Tasks', assistant: 'My assistant', search: 'Search', orgs: 'Customers', people: 'People',
-  peoplestats: 'People dashboard', topics: 'Topics', playbook: 'Playbook', activity: 'Activity', usage: 'Claude usage', settings: 'Settings',
+  home: 'Home', review: 'Review', insights: 'Insights', tasks: 'Tasks', assistant: 'My assistant', search: 'Search', orgs: 'Customers', prospects: 'Prospects', people: 'People',
+  peoplestats: 'People dashboard', topics: 'Topics', sources: 'Data sources', playbook: 'Playbook', activity: 'Activity', usage: 'Claude usage', settings: 'Settings',
   help: 'Help', releases: 'Release notes', thread: 'Conversation', org: 'Company', person: 'Person', topic: 'Topic', knowledge: 'Knowledge page',
 }
 function label(e) {

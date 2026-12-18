@@ -37,10 +37,9 @@ export default function Knowledge({ param }) {
   const read = t.sources.filter((s) => !s.error).length
 
   return <div className="stack">
-    <div className="between"><div><h1 className="h1">{t.term}</h1>
+    <div className="between"><div><h1 className="h1">{t.term} <Hint id="knowledge">Teach from <b>your notes</b> plus <b>sources</b>: local files, folders and web pages. The AI writes a page that explains it; every point links to where it came from. Your notes win.</Hint></h1>
       <div className="meta">Knowledge page{t.page_version ? ` v${t.page_version} · ${t.page_engine} · ${t.page_at?.slice(0, 10)}` : ' — not written yet'}</div></div>
       <div className="row"><button className="btn" disabled={!!busy} onClick={learn}>{busy === 'learn' ? 'Reading and writing…' : t.page_md ? 'Learn again' : 'Write the knowledge page'}</button></div></div>
-    <Hint id="knowledge">Teach from <b>your notes</b> plus <b>sources</b>: local files, folders and web pages. The AI writes a page that explains it; every point links to where it came from. Your notes win.</Hint>
     {msg?.error && <div className="err">{msg.error}</div>}{msg?.ok && <div className="ok">{msg.ok}</div>}
 
     <div className="cols">

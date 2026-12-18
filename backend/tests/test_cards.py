@@ -22,6 +22,17 @@ def _oid(con, name):
     return con.execute("SELECT id FROM organizations WHERE name=?", (name,)).fetchone()[0]
 
 
+def test_draft_is_written_to_the_changed_to(env):
+    dana, owen = _pid(env.con, "dana.w@haldensurgical.test"), _pid(env.con, "oprice@haldensurgical.test")
+    crm.update_person(env.con, env.uid, dana, {"instructions": "Call her Dee."})
+    crm.update_person(env.con, env.uid, owen, {"instructions": "Owen wants numbers first."})
+    c = StubClient()
+    drafts.write(env.con, env.uid, env.mid, GID, "x", client=c, my_emails=env.me, to=["oprice@haldensurgical.test"])
+    content = c.calls[0]["messages"][0]["content"]
+    assert "Owen wants numbers first." in content and "Call her Dee." not in content
+    assert "To (write to them): " in content and "reply to the sender only" not in content
+
+
 def test_draft_prompt_carries_the_cards_of_who_it_goes_to(env):
     dana, owen = _pid(env.con, "dana.w@haldensurgical.test"), _pid(env.con, "oprice@haldensurgical.test")
     crm.update_person(env.con, env.uid, dana, {"notes": "Runs QA at Halden.", "instructions": "Call her Dee. Write in Hebrew."})
@@ -141,3 +152,27 @@ def test_cards_api(client):
     assert o["instructions"] == "Formal"
     t = client.get(f"/api/threads/{GID}").json()
     assert t["org"]["instructions"] == "Formal" and t["cards"][0]["instructions"] == "Be brief"
+
+
+def test_person_status_and_note_from_the_grid(client):
+    """R189: status (active / not active) and a note set from the People grid; the list filters by status."""
+    people = client.get("/api/people").json()
+    p = people[0]
+    assert p["active"] == 1
+    r = client.patch(f"/api/people/{p['id']}", json={"active": False, "notes": "Left the company"}).json()
+    assert (r["active"], r["notes"]) == (0, "Left the company")
+    off = client.get("/api/people?status=inactive").json()
+    assert [x["id"] for x in off] == [p["id"]] and off[0]["notes"] == "Left the company"
+    assert p["id"] not in [x["id"] for x in client.get("/api/people?status=active").json()]
+    assert client.patch(f"/api/people/{p['id']}", json={"active": "maybe"}).status_code == 400
+    client.patch(f"/api/people/{p['id']}", json={"active": True})
+    assert len(client.get("/api/people").json()) == len(people)
+
+
+def test_company_page_people_carry_status_and_note(client):
+    """R212: the company page (customers, prospects) lists each person's status and note, set from its People tab."""
+    p = next(x for x in client.get("/api/people").json() if x.get("org_id"))
+    client.patch(f"/api/people/{p['id']}", json={"active": False, "notes": "Moved to sales"})
+    row = next(x for x in client.get(f"/api/orgs/{p['org_id']}").json()["people"] if x["id"] == p["id"])
+    assert (row["active"], row["notes"]) == (0, "Moved to sales")
+    client.patch(f"/api/people/{p['id']}", json={"active": True, "notes": ""})

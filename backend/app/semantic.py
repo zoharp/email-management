@@ -207,6 +207,23 @@ def nearest(con, embedder, mailbox_id, query, k=60):
     return [(r[0], r[1]) for r in rows if r[0] in ok]
 
 
+def nearest_in(con, embedder, ids, query, k=60):
+    """Like nearest(), but only among these message ids (a customer's mail, a date range): exact distances, so a
+    filter never hides a close match the way "nearest 200 of everything, then filter" did (R238)."""
+    ensure_table(con)
+    if not ids:
+        return []
+    v = _ser(embedder.embed([query], query=True)[0])
+    out = []
+    ids = list(ids)
+    for i in range(0, len(ids), 5000):
+        part = ids[i:i + 5000]
+        out += con.execute(f"SELECT rowid, vec_distance_cosine(embedding, ?) FROM message_vec "
+                           f"WHERE rowid IN ({','.join('?' * len(part))})", [v, *part]).fetchall()
+    out.sort(key=lambda r: r[1])
+    return [(r[0], r[1]) for r in out[:k]]
+
+
 # ---------------- background indexer ----------------
 class Indexer:
     """One indexing run at a time on its own thread. make_con() -> connection (closed after unless own_con=False)."""

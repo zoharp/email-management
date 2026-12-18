@@ -2,6 +2,7 @@
 
 Nothing here is real data. Domains use the reserved .test TLD.
 """
+import base64
 import datetime as dt
 import random
 from zoneinfo import ZoneInfo
@@ -206,7 +207,36 @@ def build() -> FakeGmail:
           "Date: Mon, Nov 9, 2026 at 8:05 AM\nSubject: Discovery scope\n\n"
           "Budget is approved until December 18. Please include the labeling team in the discovery meeting.", ["INBOX"])
 
-    return FakeGmail(ME, LABELS, b.msgs)
+    gm = FakeGmail(ME, LABELS, b.msgs)
+    _format(gm, [m for m in b.msgs if m["threadId"] == "t-today-halden"][-1])
+    _attach_pdf(gm, [m for m in b.msgs if m["threadId"] == "t-today-kestrel"][0])
+    return gm
+
+
+def _attach_pdf(gm, m):
+    """A signed PDF on an older email of a conversation that is on Review (R196: the card lists the files)."""
+    pdf = base64.urlsafe_b64encode(b"%PDF-1.4 Kestrel renewal, countersigned").decode().rstrip("=")
+    gm.messages[m["id"]]["payload"] = {"mimeType": "multipart/mixed", "headers": m["payload"]["headers"], "body": {"size": 0}, "parts": [
+        {"partId": "0", "mimeType": "text/plain", "body": m["payload"]["body"]},
+        {"partId": "1", "mimeType": "application/pdf", "filename": "Kestrel renewal 2027 - signed.pdf",
+         "body": {"attachmentId": "att-kestrel", "size": 40}}]}
+    gm.attachments["att-kestrel"] = {"size": 40, "data": pdf}
+
+
+def _format(gm, m):
+    """Give one email an HTML version: a link, a picture inside it, a picture from the web, and things that must not run."""
+    plain = m["payload"]["body"]
+    page = ('<p>Can you give us a <b>date</b> so I can book the team for the setup session?</p>'
+            '<p><a href="https://haldensurgical.test/plan">Our plan</a> <a href="javascript:alert(1)">bad link</a></p>'
+            '<img src="cid:chart@halden" alt="chart" width="40" height="40"><img src="https://img.haldensurgical.test/logo.png" alt="logo">'
+            '<script>window.parent.hacked = true</script><img src="x" onerror="window.parent.hacked = true">'
+            '<div class="gmail_quote">On Friday you wrote: earlier text</div>')
+    gm.messages[m["id"]]["payload"] = {"mimeType": "multipart/related", "headers": m["payload"]["headers"], "body": {"size": 0}, "parts": [
+        {"mimeType": "multipart/alternative", "body": {"size": 0}, "parts": [
+            {"mimeType": "text/plain", "body": plain}, {"mimeType": "text/html", "body": {"data": b64(page)}}]},
+        {"mimeType": "image/png", "filename": "image.png", "headers": [{"name": "Content-ID", "value": "<chart@halden>"}],
+         "body": {"attachmentId": "att-chart", "size": 70}}]}
+    gm.attachments["att-chart"] = {"size": 70, "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk-M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="}
 
 
 ORG_SEED = [

@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import Star from '../Star.jsx'
+import { TopicTags } from '../TopicTag.jsx'
 import { api, post, put, hours, fmtDate, starStyle } from '../lib.js'
+import TaskTag from '../TaskTag.jsx'
 import { useNav } from '../nav.jsx'
 import { go, Hint, Loading, Prio } from '../App.jsx'
 import { AddToTopic } from './Topics.jsx'
@@ -60,7 +62,7 @@ export default function Insights({ q }) {
     {tab === 'overlooked' && <>
       <Hint id="ins-over">Requests from outside that <b>nobody on our side answered</b>. Change the order with <b>Order by</b>. Mail you moved to <b>0. Handled</b> is left out. <b>Move to Handled</b> closes it in Gmail (after you approve); <b>Remove</b> only hides it here.</Hint>
       {live(d.overlooked).length === 0 ? <div className="empty">Nothing overlooked. Well done.</div> : order(live(d.overlooked), sort, 'overlooked').map((o) => <Card key={o.thread} kind="overlooked" it={o} {...P}
-        right={<>{o.priority && <Prio p={o.priority} />}{o.vip && <span className="tag warn">VIP</span>}<span className="tag">{o.waiting_days} days</span></>}
+        right={<>{o.priority && <Prio p={o.priority} knot={o.subject} />}{o.vip && <span className="tag warn">VIP</span>}<span className="tag">{o.waiting_days} days</span></>}
         meta={<>{o.from} · {o.org || '—'} ({o.kind}) · {o.pings > 1 ? o.pings + ' pings · ' : ''}{o.state}</>}
         signals={o.signals} sender={o.from_email} canHandle />)}
       <More title="Moved to Handled without a written reply" items={order(d.overlooked_handled, sort, 'overlooked')} kind="overlooked" P={P}
@@ -71,7 +73,7 @@ export default function Insights({ q }) {
     {tab === 'waiting' && <>
       <Hint id="ins-wait">Emails <b>you</b> sent with a question or request that got no answer. Nudge, call, or close them.</Hint>
       {live(d.waiting_on_them).length === 0 ? <div className="empty">Nobody owes you an answer.</div> : order(live(d.waiting_on_them), sort, 'waiting').map((w) => <Card key={w.thread} kind="waiting" it={w} {...P}
-        right={<>{w.priority && <Prio p={w.priority} />}{w.vip && <span className="tag warn">VIP</span>}<span className="tag">{w.waiting_days} days</span></>}
+        right={<>{w.priority && <Prio p={w.priority} knot={w.subject} />}{w.vip && <span className="tag warn">VIP</span>}<span className="tag">{w.waiting_days} days</span></>}
         meta={<>To {w.to} · {w.org || '—'}{w.my_emails_in_a_row > 1 ? ` · you wrote ${w.my_emails_in_a_row} times in a row` : ''}</>} />)}
       <More title="Moved to Handled" items={order(d.waiting_handled, sort, 'waiting')} kind="waiting" P={P} meta={(w) => <>To {w.to} · {w.org || '—'}</>} />
       <More title="Removed" items={order(gone(d.waiting_on_them), sort, 'waiting')} kind="waiting" P={P} meta={(w) => <>To {w.to}</>} />
@@ -79,9 +81,9 @@ export default function Insights({ q }) {
 
     {tab === 'long' && <>
       <Hint id="ins-long">Conversations with <b>too many messages</b> (15+ or 10+ back-and-forths), and topics <b>split across several threads</b>. A call or one summary email usually ends them.</Hint>
-      {order(live(d.long_threads), sort, 'long').map((t) => <Card key={t.thread} kind="long" it={t} {...P} noAsk right={<>{t.priority && <Prio p={t.priority} />}{t.vip && <span className="tag warn">VIP</span>}</>}
+      {order(live(d.long_threads), sort, 'long').map((t) => <Card key={t.thread} kind="long" it={t} {...P} noAsk right={<>{t.priority && <Prio p={t.priority} knot={t.subject} />}{t.vip && <span className="tag warn">VIP</span>}</>}
         meta={<>{t.org || '—'} · {t.messages} messages · {t.turns} turns · {t.days} days · last {fmtDate(t.last_ms)} · {t.hint}</>} />)}
-      {d.fragmented.map((f, n) => <div key={n} className="card"><b>{f.subject}</b><div className="meta">{f.org} · split across {f.threads} threads</div><div className="meta">{f.hint}</div></div>)}
+      {d.fragmented.map((f, n) => <div key={n} className="card"><b>{(f.ids || []).map((x) => <Star key={x} id={x} />)}{f.subject}</b><div className="meta">{f.org} · split across {f.threads} threads</div><div className="meta">{f.hint}</div></div>)}
       {live(d.long_threads).length + d.fragmented.length === 0 && <div className="empty">No overly long or split conversations.</div>}
       <More title="Removed" items={order(gone(d.long_threads), sort, 'long')} kind="long" P={P} meta={(t) => <>{t.org || '—'} · {t.messages} messages</>} />
     </>}
@@ -123,7 +125,8 @@ export const StarTag = ({ label }) => {
   const s = starStyle(label)
   return <span className="tag glabel" title={'Gmail: ' + label}><span className={'star-ico' + (s.icon === '★' ? ' is-star' : '')} style={{ '--sc': s.color }}>{s.icon}</span> {label}</span>
 }
-export const Labels = ({ labels }) => (labels?.length ? <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{labels.map((l) => starStyle(l) ? <StarTag key={l} label={l} /> : <span key={l} className="tag glabel">{l}</span>)}</span> : null)
+// Gmail labels as tags. The star is not one of them: the star icon next to the subject shows it (and changes it).
+export const Labels = ({ labels }) => { const ls = (labels || []).filter((l) => !starStyle(l)); return ls.length ? <span className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{ls.map((l) => <span key={l} className="tag glabel">{l}</span>)}</span> : null }
 
 // One insight card: subject, Gmail labels, the ask, a comment, and the actions (comment, remove/restore, topic, task, mute).
 function Card({ kind, it, meta, right, signals, sender, noAsk, canHandle, setTask, setMark, onTopic, onFlash, onReload }) {
@@ -155,12 +158,12 @@ function Card({ kind, it, meta, right, signals, sender, noAsk, canHandle, setTas
     try {
       const r = await post('/tasks', { title, gmail_thread_id: it.thread, notes: it.mark?.note || null })
       setTask(it.thread, { id: r.id, status: 'Open', title })
-      onFlash('Task created: ' + title)
+      onFlash((r.updated ? 'Added to the open task: ' : 'Task created: ') + title)
     } catch (e) { setHerr(e.message) } finally { setBusy(false) }
   }
   return <div className={'card' + (removed ? ' removed' : '')}>
-    <div className="between" style={{ alignItems: 'center' }}><button className="subj" onClick={() => go('/thread/' + it.thread)}>{it.subject}</button>
-      <span className="row">{it.task?.id && <span className="tag ok">Task ✓</span>}{right}</span></div>
+    <div className="between" style={{ alignItems: 'center' }}><span><Star id={it.thread} toggle /><button className="subj" onClick={() => go('/thread/' + it.thread)}>{it.subject}</button></span>
+      <span className="row wt-side"><TopicTags id={it.thread} /><TaskTag task={it.task} onChange={(t) => setTask(it.thread, t)} />{right}</span></div>
     <div className="meta">{meta}</div>
     <div style={{ marginTop: 4 }}><Labels labels={it.labels} /></div>
     {!noAsk && it.ask && <div className="txt" style={{ marginTop: 6 }}>“{it.ask}”</div>}

@@ -9,6 +9,8 @@ export async function api(path, opts = {}) {
   })
   if (r.status === 401) { window.dispatchEvent(new Event('om-auth')); throw new Error('Sign in required') }
   const data = await r.json().catch(() => ({}))
+  if (r.ok && opts.method && /^\/(topics|handling|sales|tasks\/\d+\/topics|assistant\/(rule|run|instructions|actions))\b/.test(path)) window.dispatchEvent(new Event('om-topics'))   // labels on every list (TopicTag.jsx)
+  if (r.ok && opts.method && /^\/(orgs?|org-types|people)\b/.test(path) && !/\/brief$/.test(path)) window.dispatchEvent(new Event('om-crm'))   // customer tags (CustomerTag.jsx)
   if (!r.ok) throw Object.assign(new Error(data.detail || r.statusText), { status: r.status })
   return data
 }
@@ -88,3 +90,6 @@ export function starStyle(label) {
   const m = /^(Yellow|Orange|Red|Purple|Blue|Green) (star|bang|guillemet|check|info|question)$/.exec(label || '')
   return m ? { icon: STAR_ICON[m[2]], color: STAR_COLOR[m[1]] } : null
 }
+
+// R227: Review's period (Today, Last 7 days…): a Gmail update reads the Inbox mail in it first
+export const syncBody = (extra = {}) => { let first = 'today'; try { first = localStorage.getItem('om-review-range') || 'today' } catch { /* private mode */ } return { ...extra, first } }

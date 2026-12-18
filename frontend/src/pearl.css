@@ -1,0 +1,22 @@
+/* Pearl scrollbar (pearl.js, R122). Colours: override the --pearl-* variables on .pearl. */
+.pearl{--pearl-past:#5C35A8;--pearl-rest:#CFC6E6;--pearl-ring:#F5A623;--pearl-knot:#d0342c;--pearl-body:#fff;--pearl-ink:#3D2070;
+  position:absolute;right:0;bottom:var(--pearl-bottom,0px);width:56px;z-index:4;cursor:grab;touch-action:none;user-select:none}
+.pearl.page{position:fixed}
+.pearl[hidden]{display:none}
+.pearl:active{cursor:grabbing}
+.pearl svg{position:absolute;inset:0;width:100%;height:100%;display:block;overflow:visible}
+.pearl path{fill:none;stroke-width:5;stroke-linecap:round}
+.pearl-past{stroke:var(--pearl-past)}
+.pearl-rest{stroke:var(--pearl-rest)}
+.pearl g circle{fill:var(--pearl-knot);stroke:#fff;stroke-width:2}
+.pearl .pearl-body{fill:var(--pearl-body);stroke:#DDD4F0;stroke-width:1;filter:drop-shadow(0 1px 3px rgba(26,22,49,.18))}
+.pearl .pearl-track{fill:none;stroke:#EAE5F5;stroke-width:4}
+.pearl .pearl-ring{fill:none;stroke:var(--pearl-ring);stroke-width:4;stroke-linecap:round}
+.pearl text{font:700 13px Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums;fill:var(--pearl-ink)}
+.pearl:hover .pearl-body{stroke:var(--pearl-past)}
+.pearl-tip{position:absolute;right:58px;width:max-content;max-width:280px;background:#241747;color:#fff;border-radius:8px;padding:6px 10px;font:500 13px/1.35 Inter,system-ui,sans-serif;pointer-events:none}
+.pearl-tip[hidden]{display:none}
+/* The normal bar is hidden only where the pearl works. */
+.pearl-on{scrollbar-width:none}
+.pearl-on::-webkit-scrollbar{display:none}
+@media print{.pearl{display:none}}

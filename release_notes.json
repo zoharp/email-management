@@ -1,5 +1,693 @@
 [
   {
+    "version": "0.1.104",
+    "date": "2026-12-17",
+    "title": "Side menu folds, search reads questions",
+    "notes": [
+      "Search can now read a question: ask \"emails from Abrams (customer) that talk about sandbox last month\" and it turns the names, customer and dates into filters, then searches the rest by words and meaning. Choose Off, Local (free) or AI.",
+      "Search shows what each search cost, and today's AI search spend, under the box.",
+      "New search filters to: and customer: (a company name or its email domain); the search box suggests people and companies as you type from:, to: or customer:.",
+      "Topic conversations now have a Handled button (yellow while in your Inbox, grey once handled) and an Add note option on each row.",
+      "Review cards mark dates in the summary and description the same way summaries do.",
+      "The side menu shows your signed-in email under the logo, and each section can be folded; the menu remembers it on this device.",
+      "The cost and account box stays pinned at the bottom of the side menu, and the top bar stays in place when you scroll; Gmail and Claude status are in the top bar lights."
+    ]
+  },
+  {
+    "version": "0.1.103",
+    "date": "2026-12-14",
+    "title": "Review and Home no longer fail when the app opens",
+    "notes": [
+      "Review or Home sometimes showed *Internal Server Error* right after the app opened, or while Gmail was being checked, and worked after a reload. The app now gives each request its own connection to your mail database, so pages loading at the same time no longer get in each other's way."
+    ]
+  },
+  {
+    "version": "0.1.102",
+    "date": "2026-12-14",
+    "title": "Notes on sending from Review and mail moved back to the Inbox",
+    "notes": [
+      "No change in how the app works. The notes for 0.1.86 (choose Move to Handled for each email you send from Review, and mail you move back to the Inbox in Gmail shows again) are written up in the app's design notes."
+    ]
+  },
+  {
+    "version": "0.1.101",
+    "date": "2026-12-14",
+    "title": "Gmail stars: checked live",
+    "notes": [
+      "Changing a star in the app changes it in Gmail too, star type included: checked live on a real email (Red bang).",
+      "Help → Gmail stars now says what to do if Gmail doesn't show the new star: reload the Gmail tab, and check the star type is under \"In use\" in Gmail Settings → General → Stars."
+    ]
+  },
+  {
+    "version": "0.1.100",
+    "date": "2026-12-14",
+    "title": "Prospect pages mark Prospects; one click to Customer",
+    "notes": [
+      "A prospect's company page now marks Prospects in the side menu, not Customers.",
+      "A prospect's page has ✓ Now a customer next to its type: one click makes it a customer and fills Since with this year if it is empty. A customer's page has ↩ Back to prospect."
+    ]
+  },
+  {
+    "version": "0.1.99",
+    "date": "2026-12-14",
+    "title": "Search forgives spelling mistakes",
+    "notes": [
+      "Search fixes small spelling mistakes from the words in your own mail: Bedfnot finds Bedfont, invocie finds invoice. The line under the search says what else was searched for.",
+      "A word in the subject or the sender's name now counts more than the same word deep in the text, so the best matches come first.",
+      "Hebrew: a word with a leading ו, ה, ב, ל, מ, ש or כ also finds the word without it (ובדיקה finds בדיקה).",
+      "Everything runs on your computer; no Claude calls and no cost."
+    ]
+  },
+  {
+    "version": "0.1.98",
+    "date": "2026-12-14",
+    "title": "Notes on Gmail decisions and the reply Cc",
+    "notes": [
+      "No change in how the app works. The notes for 0.1.90 (only what is still in your Inbox) and 0.1.91 (change the Cc of a reply) are written up in the app's design notes."
+    ]
+  },
+  {
+    "version": "0.1.97",
+    "date": "2026-12-14",
+    "title": "Review keeps your place after a send",
+    "notes": [
+      "On Review, sending a reply or forward with Move to Handled no longer jumps to the top of the page. The card leaves the list and you stay where you were.",
+      "The Sent message shows at the bottom of the screen for a few seconds; ✕ closes it."
+    ]
+  },
+  {
+    "version": "0.1.96",
+    "date": "2026-12-14",
+    "title": "Replies go out as formatted (HTML) email",
+    "notes": [
+      "Replies you send, and drafts you save in Gmail, now go out as formatted (HTML) email, with a plain-text copy for mail programs that can't show formatting. Links are clickable.",
+      "The reply box has a formatting bar: B, I, U and • List. Select text and click: it shows as **bold**, *italic*, __underline__ and lines starting with \"- \", and goes out formatted. You can also type the marks yourself.",
+      "Paste from Word, Gmail or a web page keeps bold, italic, underline, lists, paragraphs and links (the address is added after the text). Colours, fonts, tables and pictures are dropped.",
+      "The Send and Save draft boxes show the text formatted, as it will look."
+    ]
+  },
+  {
+    "version": "0.1.95",
+    "date": "2026-12-14",
+    "title": "Company logo and colour on To / Cc",
+    "notes": [
+      "Every address on To and Cc (reply, forward, the Send box and draft replies on Review) shows the small logo of its company, when the person or their email domain is a company in your list. No logo yet: the company's first letter.",
+      "Each address is coloured: purple for Orcanos (your own domain), green for a company of type Customer, yellow for everyone else."
+    ]
+  },
+  {
+    "version": "0.1.94",
+    "date": "2026-12-14",
+    "title": "A stopped Gmail update goes on where it stopped",
+    "notes": [
+      "When an update from Gmail is stopped half-way (the app restarted, an error, or Google asked us to slow down), the next update no longer starts again from the first conversation. It skips the ones already read and goes on, reading again only those that changed since."
+    ]
+  },
+  {
+    "version": "0.1.93",
+    "date": "2026-12-14",
+    "title": "Momentum on Home: is your backlog growing?",
+    "notes": [
+      "Home has a Momentum section: open tasks plus conversations waiting for your answer, per day. A conversation with a task counts once, as the task.",
+      "＋ Add chart: Backlog (growing or closing), New vs closed, Trend turning, Backlog per week, Net closed per week. × removes a chart; 30, 90 or 180 days. Your choice is kept on this device."
+    ]
+  },
+  {
+    "version": "0.1.92",
+    "date": "2026-12-14",
+    "title": "Your Inbox first when Gmail updates",
+    "notes": [
+      "When the app updates from Gmail, it first reads the conversations still in your Inbox for the period you picked on Review (Today, Last 7 days, 30, 90 days or All Inbox), newest first. Your work is up to date in a minute, even when many conversations changed.",
+      "Then it reads the other changes, newest first. The top bar says *Inbox, last 7 days first*, then *Your Inbox is up to date · now the other changes*.",
+      "Mail you handled in Gmail (moved to Handled, archived) leaves Review and Home at the next update, also changes made before 0.1.90.",
+      "Sending a reply with *Move to Handled* on Review keeps the page where you were.",
+      "Fewer random *Internal Server Error* messages when the app opens or while a scan runs."
+    ]
+  },
+  {
+    "version": "0.1.91",
+    "date": "2026-12-11",
+    "title": "Change the Cc of a reply",
+    "notes": [
+      "Reply all → Change To / Cc: the Cc box now shows everyone who already gets Cc. Click × to take someone out, or type to add someone.",
+      "The line above the boxes and the Send box show the Cc as you changed it."
+    ]
+  },
+  {
+    "version": "0.1.90",
+    "date": "2026-12-10",
+    "title": "Only what is still in your Inbox",
+    "notes": [
+      "What you decide in Gmail counts here: archived, moved to Trash or to 0. Handled in Gmail, the email leaves Review and Home at the next update.",
+      "Gmail changes that are only a label change (archive, Trash, Handled) are always picked up now; before, some could be missed.",
+      "An email you deleted forever in Gmail no longer shows as Inbox mail.",
+      "Home also checks Gmail when you open it, as Review does, and drops what you handled there.",
+      "Reading an email in Gmail (unread → read), Important and Gmail's own tabs are not counted as changes, so the update re-reads only what matters.",
+      "Home no longer shows Internal Server Error when it opens during a Gmail update: it tries again by itself."
+    ]
+  },
+  {
+    "version": "0.1.89",
+    "date": "2026-12-10",
+    "title": "Help: how Write with AI reads what you type",
+    "notes": [
+      "Help → Reply explains how Write with AI reads your words: you talking to them, so please update asks them to do it; the reply is in the language you type in unless their card says otherwise; one sign-off.",
+      "If the AI wants to tell you something, it shows under the reply box as AI note to you (not in the email). That line never goes into the email.",
+      "Hebrew in the reply and draft boxes reads right to left."
+    ]
+  },
+  {
+    "version": "0.1.88",
+    "date": "2026-12-10",
+    "title": "Topic chips next to Order by on Review",
+    "notes": [
+      "Review: the topic chips (e.g. Kids School 1 · No topic 5 · Hide all) now sit on the right of the Order by line instead of a row of their own, a little bigger so they line up with the Priority / Newest / Oldest buttons. On a phone they move to the next line. The ⓘ for them is after Hide all."
+    ]
+  },
+  {
+    "version": "0.1.87",
+    "date": "2026-12-10",
+    "title": "See which conversations have a task marked Done",
+    "notes": [
+      "Review: click the line *N conversations with a task marked Done* to see which ones: subject, sender, date and the task. The subject opens the conversation, Task ✓ opens the task. Click again to close the list. Select for Handled works as before."
+    ]
+  },
+  {
+    "version": "0.1.86",
+    "date": "2026-12-10",
+    "title": "Notes on emails, better AI replies, Send and Handled per email",
+    "notes": [
+      "Note on an email: click 📝 on a Review card (next to the topic ＋) to write a short note of your own, e.g. waiting for the PO. It shows in yellow on the card and on the conversation page (📝 Add note there too). Edit changes it, Remove deletes it. It stays in the app: not written to Gmail, not sent to Claude.",
+      "AI reply drafts are more faithful: your instruction is you speaking to them, so please update asks them to update and never turns into I'll update. The reply is in the language of your instruction unless a card says otherwise, with one sign-off. Anything the AI wants to tell you shows under the draft as AI note to you, never inside the email. Hebrew drafts read right to left.",
+      "Review, Draft reply with Send it: each email in the check window has its own Move to 0. Handled after sending box (ticked by default, your last choice remembered). Untick it to send and keep the conversation in the Inbox.",
+      "An email you move back to the Inbox in Gmail shows on Review again, even when the 0. Handled label is still on it.",
+      "Links found in mail leave out your own signature links (such as your Calendly and company LinkedIn page).",
+      "Topic page: the Emails tab is now Conversations, and the list says both, e.g. 3 conversations · 29 emails."
+    ]
+  },
+  {
+    "version": "0.1.85",
+    "date": "2026-12-08",
+    "title": "Data sources: links you keep and add to emails",
+    "notes": [
+      "New Data sources screen (side menu → Learning): a library of web links you keep to send again, such as guides, portals, price lists and videos. Each has a name and your own description.",
+      "Next to any link found in mail (a conversation summary's Links, or Links in mail on a company or person page), ＋ Source saves it as a data source; ✓ Source shows it is kept already and lets you edit it.",
+      "After you save one, Claude adds a short search description and search words from the name, your words and the email line it came from, so a few words find it later. The link itself is never opened. A tiny Haiku call, under your daily limit; ✨ Describe asks again.",
+      "In a reply or a forward, 🔗 Data source opens a search: type a few words and click Add, and the link goes into the email as Name: link. The sources of the conversation you answer come first.",
+      "Fix: Formatted showed nothing for some Outlook emails."
+    ]
+  },
+  {
+    "version": "0.1.84",
+    "date": "2026-12-08",
+    "title": "Links found in mail",
+    "notes": [
+      "Conversation summary: a Links section lists every web link in the conversation, with who sent it and when, also links inside quoted or forwarded emails.",
+      "Company and person pages: a Links in mail box lists the links in their mail, newest first, for the last 30 days or All time. Click the conversation name to open it, or 📌 to keep a link in Key facts & links.",
+      "Links repeated in signatures and footers (company site, social pages) are folded away; unsubscribe and tracking links are left out. Found without AI, so it costs nothing."
+    ]
+  },
+  {
+    "version": "0.1.83",
+    "date": "2026-12-08",
+    "title": "Status and notes on a company's people",
+    "notes": [
+      "On a customer's or prospect's page, the People list now has a Status box (Active / Not active) and + Add note under each name, the same as the People list. Not-active people show faded; a Status filter sits next to Find."
+    ]
+  },
+  {
+    "version": "0.1.82",
+    "date": "2026-12-08",
+    "title": "A done task closes its reminder",
+    "notes": [
+      "Marking a Remind me task Done moves its reminder to Coming up → Done, so it leaves Coming up, Home and the Review card. Opening the task again (or Undo) brings the reminder back."
+    ]
+  },
+  {
+    "version": "0.1.81",
+    "date": "2026-12-08",
+    "title": "Versions and custom field codes marked; all marks on the Playbook",
+    "notes": [
+      "Summaries, key facts and briefs mark version numbers (Version 0.6.11.494, v2.3.1) and custom field codes (CS444) in grey.",
+      "Playbook → Text marks lists every mark the app makes (links, versions, phones, addresses, money, dates, standards, names) with a live example."
+    ]
+  },
+  {
+    "version": "0.1.80",
+    "date": "2026-12-08",
+    "title": "A rule can add mail to a topic",
+    "notes": [
+      "＋ Rule on a Review card has a new choice: Add to topic. Every conversation the rule matches joins that topic, now and after every scan.",
+      "A conversation you took out of the topic stays out; Undo in My assistant takes it out again."
+    ]
+  },
+  {
+    "version": "0.1.79",
+    "date": "2026-12-08",
+    "title": "Whole dates and all money marked in summaries",
+    "notes": [
+      "Summaries and key facts mark the whole date: a day range with its year (Jan 19-20, 2027), the weekday and the time.",
+      "Money is marked also when written short or with a period: 19K EUR/yr, €25 /month, 15K one-time.",
+      "Claude now writes amounts in full (19,000 EUR, not 19K EUR). Summaries already saved were corrected the same way, without calling Claude."
+    ]
+  },
+  {
+    "version": "0.1.78",
+    "date": "2026-12-08",
+    "title": "Deal tab for prospects",
+    "notes": [
+      "A prospect's page has a Deal tab: where the deal stands, what is being sold (modules, users, licence, services), the terms on the table now, and how the terms changed over time, with dates and who offered what.",
+      "Claude reads only the price, licence, term and contract lines of all your mail with the prospect, including mail where they are copied. It is written when you open the tab and kept up to date as new mail arrives.",
+      "Prospects list: Deal history for all fills it for every prospect at once (one Claude call each)."
+    ]
+  },
+  {
+    "version": "0.1.77",
+    "date": "2026-12-07",
+    "title": "Topic page checked end to end",
+    "notes": [
+      "The browser test now opens a topic page and checks its tabs, Ask the AI, Key facts & links, ＋ Add task and the AI wizard's ＋ New prompt."
+    ]
+  },
+  {
+    "version": "0.1.76",
+    "date": "2026-12-07",
+    "title": "AI drafts don't repeat what they wrote",
+    "notes": [
+      "Write with AI no longer sums up the other person's email back to them, and adds no questions or offers you did not ask for. A short instruction gets a short reply."
+    ]
+  },
+  {
+    "version": "0.1.75",
+    "date": "2026-12-07",
+    "title": "From an AI analysis to key facts and fields",
+    "notes": [
+      "AI wizard results: 📌 Pick key facts. Claude suggests short lines (dates, money, who to call, options), you tick and keep them in Key facts & links.",
+      "📌 next to any line or table row of an AI wizard result keeps that line.",
+      "Use these questions in the Summary: the headings of the prompt become the topic's Ask the AI questions.",
+      "Ask the AI fields: a short line with no question mark (Car type, Lease start, Monthly payment) shows as a table at the top of the topic summary, with just the value."
+    ]
+  },
+  {
+    "version": "0.1.74",
+    "date": "2026-12-07",
+    "title": "Send from Review goes through the one send step",
+    "notes": [
+      "Send now on a Review Draft reply row (Send and move to Handled) now uses the same send step as the Reply box. Nothing changes for you: each email still goes out only when you click Send now on it."
+    ]
+  },
+  {
+    "version": "0.1.73",
+    "date": "2026-12-07",
+    "title": "Phones and addresses stand out",
+    "notes": [
+      "Phone numbers and street addresses are coloured with a small icon in every summary, key fact, Review card and contact box.",
+      "Click a phone number to call it. An address has a map icon next to it that opens the place in Google Maps."
+    ]
+  },
+  {
+    "version": "0.1.72",
+    "date": "2026-12-07",
+    "title": "Topic pages like company pages",
+    "notes": [
+      "A topic page now has tabs: Summary, Emails, People, Tasks, AI wizard and Full brief.",
+      "Ask the AI: write what you want to know about the topic (for a car lease: when it ends, who to call, can I change the car, what it costs). After Learn again, the summary answers each question, with the email it comes from.",
+      "The summary shows For you, Key dates, Money, people with their phone or email, and open items. Dates, amounts and names are marked, and 📌 keeps a line.",
+      "Key facts & links on a topic, like on a company or a person.",
+      "＋ Add task on the topic page: a task kept on the topic, even with no email.",
+      "AI wizard: ＋ New prompt in the prompt list to write your own, and a new Contract, lease or renewal prompt."
+    ]
+  },
+  {
+    "version": "0.1.71",
+    "date": "2026-12-07",
+    "title": "Review drafts learn too",
+    "notes": [
+      "Draft reply on Review cards uses your last Improve / Polish only choice from the Reply box.",
+      "The text you approve or send from Review counts toward your writing guide's suggested changes, like the Reply box."
+    ]
+  },
+  {
+    "version": "0.1.70",
+    "date": "2026-12-07",
+    "title": "Rules on words in the email text",
+    "notes": [
+      "Playbook → Sender rules has a new kind of rule: Text contains. It looks for words anywhere in the subject or the email text.",
+      "Add Only from (an address or a domain) to limit it to one sender. Example: SMS adverts forwarded to your email come from the same address as your real SMS; Text contains להסרה, Only from smsbymail.com → Trash catches only the adverts.",
+      "A text rule with a sender beats that sender's other rules. Trash is still only a suggestion on Review until you approve it.",
+      "In the Domain box you can paste a link or an email address: the app keeps only the domain."
+    ]
+  },
+  {
+    "version": "0.1.69",
+    "date": "2026-12-07",
+    "title": "AI drafts improve your text and learn from your comments",
+    "notes": [
+      "Write with AI has a switch: Improve (the default) turns your rough text into the best email for what you want; Polish only keeps your words and fixes the English.",
+      "After the AI writes, type a comment (\"less accusatory\", \"shorter\") and click Rewrite.",
+      "New Playbook tab Writing guide: your standing instructions for every AI draft.",
+      "Your comments and the edits you make before sending turn into suggested changes to the guide. Accept, edit or reject each one; nothing changes until you accept."
+    ]
+  },
+  {
+    "version": "0.1.68",
+    "date": "2026-12-07",
+    "title": "Key facts: money, dates and regulations stand out",
+    "notes": [
+      "Key facts & links mark money, dates and names the way the summaries do.",
+      "Standards, regulations and submissions are marked in green in key facts and in every summary: ISO 13485, IEC 62304, 510(k), 21 CFR Part 11, MDR, CE marking, FDA, Stage 1 audit, submission, clearance and more.",
+      "A month on its own (\"targeted for March\") and a quarter (\"Q1 2027\") now count as dates."
+    ]
+  },
+  {
+    "version": "0.1.67",
+    "date": "2026-12-07",
+    "title": "Review cards show the attachments",
+    "notes": [
+      "An open Review card lists the files attached in the whole conversation, newest email first; click a name to open it online, or ⬇ to download it.",
+      "The From line on a Review card shows 📎 and the number of files."
+    ]
+  },
+  {
+    "version": "0.1.66",
+    "date": "2026-12-07",
+    "title": "Key facts & links on people and companies",
+    "notes": [
+      "Every company and person page has a Key facts & links box: short lines you want at hand, like a login address, a dashboard or who to call for support.",
+      "Paste a link and write one line on what it is; that line is what you click. Copy, move up, edit or remove (with Undo) from the line.",
+      "📌 next to a key fact in the Customer summary, or a line in What to know, keeps it in the box.",
+      "Write the draft uses these lines, so a reply can give the right address."
+    ]
+  },
+  {
+    "version": "0.1.65",
+    "date": "2026-12-07",
+    "title": "Review: Reply all, add people, send instead of a draft",
+    "notes": [
+      "Review → Draft reply: pick Reply or Reply all, and add people to To or Cc with ＋ Add people. The AI writes for them.",
+      "New tick: Send and move to Handled, instead of a Gmail draft (shown when sending is allowed; your last choice is kept).",
+      "A send is never part of the batch: each email shows its To, Cc and text in the check box with its own Send now, then moves to Handled."
+    ]
+  },
+  {
+    "version": "0.1.64",
+    "date": "2026-12-06",
+    "title": "Hints stay: a small ⓘ next to the title",
+    "notes": [
+      "Every page's hint is now a small ⓘ next to its title. Point at it (tap on a phone) to read it in a white card; it can no longer be closed by mistake.",
+      "Pages with several hints (Review, Claude usage, Customers) show them together in one card.",
+      "Help no longer needs Show all hints again."
+    ]
+  },
+  {
+    "version": "0.1.63",
+    "date": "2026-12-06",
+    "title": "People: status and notes from the list",
+    "notes": [
+      "People list: set each person's Status (Active or Not active, e.g. someone who left their company); not-active rows show faded.",
+      "The Status box at the top of People shows only active or only not-active people.",
+      "+ Add note under each name writes a note on the person (the About text on their card, used by Write the draft).",
+      "The person page has the Status box next to Importance."
+    ]
+  },
+  {
+    "version": "0.1.62",
+    "date": "2026-12-06",
+    "title": "A person's page in tabs, details from their signature",
+    "notes": [
+      "Open an outside person: the page starts on Overview, with how to reach them (role, company, emails, phones, website, address, LinkedIn) and What to know.",
+      "Role, phone, website and address come from their own email signature by themselves, after every scan. What you type in Edit stays; clear it and the signature fills it again.",
+      "What to know: Claude sums up who they are, what you should do, things to know about them, open items, what happened lately and what they write about, from a year of your mail with them. Written when you first open them (under the daily limit), then only changed conversations are read.",
+      "Tabs: Overview, Card, Web profile, Conversations, Activity and Edit.",
+      "Settings → Claude models: Person summary (Sonnet by default). Claude usage shows it as Person summaries."
+    ]
+  },
+  {
+    "version": "0.1.61",
+    "date": "2026-12-06",
+    "title": "Company page: real tabs and a People table",
+    "notes": [
+      "Company page in Tabs: the tabs look like tabs, the open one underlined, each with its count in a small badge.",
+      "The People tab is a table: name, role, email, type, how many emails and last contact. Click a heading to sort, type in the box to find someone, Mark VIP on the row."
+    ]
+  },
+  {
+    "version": "0.1.60",
+    "date": "2026-12-06",
+    "title": "Prospects: hint and Help",
+    "notes": [
+      "The Prospects page has its own short hint: what a prospect is and how to turn one into a customer.",
+      "Help → Customers and People explains the Prospects menu item."
+    ]
+  },
+  {
+    "version": "0.1.59",
+    "date": "2026-12-06",
+    "title": "Prospects in the side menu",
+    "notes": [
+      "Relationships → Prospects opens the company list showing only prospects. The type buttons at the top still switch to any other type."
+    ]
+  },
+  {
+    "version": "0.1.58",
+    "date": "2026-12-06",
+    "title": "Summary marks: checked every release",
+    "notes": [
+      "Help → Conversation summary explains the marks in both summaries: dates as a yellow label, money amounts highlighted, people's names in purple, and ✕ / ↺ on open items (kept in this browser).",
+      "The app's automatic check now covers these marks and striking out an open item, so they keep working in later versions."
+    ]
+  },
+  {
+    "version": "0.1.57",
+    "date": "2026-12-06",
+    "title": "Smaller quick buttons, symbols fixed, company page tabs",
+    "notes": [
+      "Review cards: the ✓ Handled and 🗑 Trash buttons are smaller, so the card has more room.",
+      "Fixed: symbols on Review (▾, ＋ Rule, arrows and dots) showed as broken characters.",
+      "Company page: choose One page or Tabs (Summary, Emails, Tasks, People, with counts) at the top right. Kept on this device."
+    ]
+  },
+  {
+    "version": "0.1.56",
+    "date": "2026-12-06",
+    "title": "Topic chips: a hint",
+    "notes": [
+      "Review: a short hint over the Topics chips: click a topic to hide its cards, click again to show them; Hide all, then click one, to see only that topic."
+    ]
+  },
+  {
+    "version": "0.1.55",
+    "date": "2026-12-06",
+    "title": "Topic chips on Review, clearer summaries, customer tag on tasks",
+    "notes": [
+      "Review: a Topics row of small chips. Click a topic to hide its cards, again to show them; No topic, Show all and Hide all. Remembered on this device.",
+      "Conversation and customer summaries mark dates, money amounts and people's names, so they are quicker to scan.",
+      "Open items in a summary have ✕ to strike one out when it is done (↺ brings it back). Kept in this browser.",
+      "Tasks: the task's company shows as a 🏢 tag next to its topics; click it to open the company page."
+    ]
+  },
+  {
+    "version": "0.1.54",
+    "date": "2026-12-06",
+    "title": "Help: what Review shows",
+    "notes": [
+      "Help → Review now says plainly that every card is still in your Inbox: mail in 0. Handled, Trash or Spam is never shown.",
+      "It also explains why a card can come back (a new email in a conversation you moved to Handled lands in the Inbox), why Already Replied cards are still there, and what *N in Inbox* on a card means."
+    ]
+  },
+  {
+    "version": "0.1.53",
+    "date": "2026-12-06",
+    "title": "Sales hints, phone fix",
+    "notes": [
+      "Review: a hint explains 💼 Sales? Add on a card — Add puts the conversation in the Sales topic, ✕ means not sales and it is not asked again; hover to see why. It shows only when a card asks.",
+      "Sales topic page: a hint says the topic fills itself after every scan, and that Take out is final.",
+      "Fixed: on a phone, Review cards no longer scroll sideways (the ✓ Handled / 🗑 Trash buttons and the action menu now wrap)."
+    ]
+  },
+  {
+    "version": "0.1.52",
+    "date": "2026-12-06",
+    "title": "To me or Cc on every email",
+    "notes": [
+      "Every conversation in Review, Home, Insights, Search, Tasks, People and company History shows whether you were in To (*To me*, blue) or only in Cc (*Cc*, grey); *Group* means the email reached you through a group or list address, or Bcc.",
+      "Each email inside a conversation shows the same tag next to the sender.",
+      "Review and Home: a question where you are only in Cc or in a group is one priority lower (not for a VIP), and with the same priority emails to you come first. Your own priority still wins."
+    ]
+  },
+  {
+    "version": "0.1.51",
+    "date": "2026-12-06",
+    "title": "Hints on saving Claude cost",
+    "notes": [
+      "Claude usage: a hint on how to pay less (Daily limit, cheaper models, what is never summarized).",
+      "Settings → Claude models: a hint on which model fits which job (Haiku, Sonnet, Opus).",
+      "Review: a hint that newsletters, invites, junk and cards set to Trash or Handled keep a plain summary, with no Claude cost.",
+      "The Claude cost tile in the side menu says *Daily limit reached* when today's cost reaches the limit."
+    ]
+  },
+  {
+    "version": "0.1.50",
+    "date": "2026-12-06",
+    "title": "Customer summaries, Sales topic, cheaper Claude, quick Handled / Trash",
+    "notes": [
+      "Review cards: a short 3-month line next to *N days ago* shows where the email falls — today on the right, the dot coloured by age (green this week, yellow this month, orange up to 2 months, red older). Older mail shows a hollow ring on the left.",
+      "Review cards: ✓ Handled and 🗑 Trash move the conversation at once, with Undo on the Done message.",
+      "Customers: a 🏢 customer tag on every conversation list (click → the customer's page), and a Customer summary written by Claude from the last year of their mail, on the customer page and on Review cards.",
+      "Sales: conversations about selling to new customers (prospects, quotes, demos) are added to the Sales topic by themselves; less clear ones show 💼 Sales? Add on the Review card.",
+      "Claude costs less: no summaries for junk, newsletters, meeting invites or cards set to Trash / Handled; short conversations get a Summarize with Claude button; a daily limit (default $1) stops automatic calls until tomorrow.",
+      "Card summaries use Haiku and the conversation summary Sonnet by default; Settings → Claude models explains each model and marks the recommended one. A model you picked stays.",
+      "Tasks show their topics; ＋ Topic adds a task to a topic (also a task with no email), and a topic's page lists its tasks."
+    ]
+  },
+  {
+    "version": "0.1.49",
+    "date": "2026-12-06",
+    "title": "Payment amounts and cards found, attachments open online",
+    "notes": [
+      "Payment emails that carry their text only in the formatted part (Supabase, other Stripe invoices) now show what they cost and the card (💳 $119.27 · Visa …4242). Mail saved before is fixed too; the card shows after the next update.",
+      "Review cards highlight money amounts ($119.27) in the summary.",
+      "Attachments: click a file's name to open it online in a new tab, or ⬇ to download. Word, Excel, PowerPoint, CSV, an attached email and calendar invites open as a read-only page."
+    ]
+  },
+  {
+    "version": "0.1.48",
+    "date": "2026-12-06",
+    "title": "Take a conversation out of a topic",
+    "notes": [
+      "Add to topic: a topic the conversation is already in shows Remove next to Added ✓. It takes the conversation out, and the topic's words don't bring it back; Add puts it back."
+    ]
+  },
+  {
+    "version": "0.1.47",
+    "date": "2026-12-06",
+    "title": "Today's mail stands out",
+    "notes": [
+      "Review and Home: mail that came in today shows *today* in bold on a yellow background, so you see it at a glance."
+    ]
+  },
+  {
+    "version": "0.1.46",
+    "date": "2026-12-06",
+    "title": "Attachments, task to Handled, replies keep the conversation",
+    "notes": [
+      "Tasks show the date of the conversation's last email next to its subject (Last email Dec 2 (4 days ago)).",
+      "Tasks: a Move to Handled when done box. Tick it, and marking the task Done moves the conversation's Inbox mail to 0. Handled in the background, with Undo. Needs Allow live Gmail changes.",
+      "Review: Select for Handled picks every conversation whose task is Done, ready for your approval.",
+      "Tasks: each filter shows how many tasks it holds.",
+      "Attachments are listed under each email in a conversation; click to open or download (read from Gmail, nothing stored).",
+      "Reply, Reply all and Forward keep the conversation: the earlier emails are quoted under your text, as Gmail does.",
+      "Links in the conversation summary open in a new tab.",
+      "Scan now and Scan earlier mail show progress in a panel at the top right.",
+      "Send no longer waits behind a running scan.",
+      "Settings → Claude models: pick the model per feature. Summaries, My assistant, company types and drafts now use Sonnet 5.5 (half the price); briefs stay on Opus.",
+      "Fixed: a kind of work with the same name as a topic no longer shows twice on a Review card."
+    ]
+  },
+  {
+    "version": "0.1.45",
+    "date": "2026-12-03",
+    "title": "Review leaves out mail already moved",
+    "notes": [
+      "Review leaves out conversations you already moved to Trash, Spam or Handled (also in Gmail itself). Opening Review checks Gmail for changes first, and cards moved meanwhile drop off by themselves, without losing your ticks.",
+      "Help: Claude usage lists the Today range (added in 0.1.43)."
+    ]
+  },
+  {
+    "version": "0.1.44",
+    "date": "2026-12-02",
+    "title": "Star types, as in Gmail",
+    "notes": [
+      "Star types: click a star (or the empty ☆) to pick one of Gmail's star types — Red bang, Green check, Purple question and more — or Remove star. The type goes to Gmail; if Gmail does not take it, Gmail shows a plain star and this app keeps the type you picked. Undo puts the earlier type back.",
+      "The Starred tag is gone from the labels on Review, Insights, conversations and Topics: the star icon next to the subject shows it."
+    ]
+  },
+  {
+    "version": "0.1.43",
+    "date": "2026-12-02",
+    "title": "Star and unstar, Undo, rules from a card, topic icons, see who wrote",
+    "notes": [
+      "See who wrote: Review cards show From with the sender's name and address; every open email in a conversation has a From line; a company's history shows who wrote each conversation's newest email.",
+      "Star and unstar as in Gmail: click a star to remove it, click the empty ☆ to star the conversation. Needs Allow Gmail changes. Shown in Activity, with Undo.",
+      "Undo: the Done message after Approve and run has Undo, and so does every row in Activity. Only what the action changed is put back. A sent email cannot be undone.",
+      "＋ Rule on an open Review card: From and Subject contains are filled from the email; choose priority, action, Assign to or a task. Saved in My assistant and used at once.",
+      "Topic icons: pick an icon when you make a topic (suggested from its name, or search all icons). It shows on topic labels everywhere. New topics start with no category.",
+      "Click a task label on Review and Insights cards to switch it between Open and Done.",
+      "Review cards: topic labels sit on the right next to the action, with ＋ to add a topic.",
+      "Search: Order by Best match or Newest first.",
+      "Claude usage: a Today range.",
+      "Emails with *bold* marks show bold text without the stars.",
+      "Fixed: an automatic update could finish unnoticed, so an open Review screen did not say New mail arrived."
+    ]
+  },
+  {
+    "version": "0.1.42",
+    "date": "2026-12-01",
+    "title": "Review remembers your pick, approve in the background, Already Replied, task details",
+    "notes": [
+      "Review remembers the action you pick. Change a card's action (for example to Trash) and it is saved at once and stays after a refresh, until it runs or a newer email arrives (Draft reply also ends when you reply). Gmail changes only after Approve and run. If it could not be saved, the app says so.",
+      "Approve and run works in the background: the window closes at once and you go on working. A small message says Running, then Done. A problem opens a window on any screen and says what did not run and why. Nothing is retried by itself, and a draft you edited is kept.",
+      "Already Replied: a Review card you answered (in Gmail, on your phone or here) has a green label and suggests Move to Handled. You still approve it.",
+      "Task details: click a task's title or Details to see and change its name, Assign to, next step, waiting on and note, with links to the email and the company.",
+      "Task notes: Add note on every task, in Tasks and in the conversation side panel.",
+      "Topic labels show on every email list: Review, Home, Insights, Tasks, Search, the person page and company History."
+    ]
+  },
+  {
+    "version": "0.1.41",
+    "date": "2026-11-30",
+    "title": "Forward an email, formatted email fixes",
+    "notes": [
+      "Forward an email: the Forward button is on every email of a conversation, in the Reply box and on an open Review card. Add people and an optional note, check the whole text and the attachments, then Send now. It needs Allow sending. The text goes as plain text, with up to 18 MB of attachments.",
+      "Formatted email: forwards made in Gmail in Hebrew (or another language) are no longer folded under Earlier emails.",
+      "Formatted email: some newsletters grew longer and longer on the screen. Fixed.",
+      "Formatted email: plain-text emails in Hebrew read right to left."
+    ]
+  },
+  {
+    "version": "0.1.40",
+    "date": "2026-11-30",
+    "title": "Send replies from the app, Move to Handled, email groups, formatted email",
+    "notes": [
+      "Send a reply from the app. Off until you allow it once in Settings → Send email. Every email is shown first (From, To, Cc, subject, text) and goes out only when you click Send now. Review actions, My assistant and the AI cannot send.",
+      "Send box: Move to Handled. Tick it and, after the email is sent, the Inbox emails of the conversation go to 0. Handled. Your last choice is kept in this browser. Nothing moves if the send fails or a new email arrives meanwhile.",
+      "Reply on the Review card: write it yourself or with AI, then send it or save it as a Gmail draft.",
+      "Reply: Change To / Cc lets you remove or replace the person you answer.",
+      "Email groups: save a list of addresses under a name, type the name in To or Cc and the addresses are filled in.",
+      "Formatted email: switch between Text and Formatted to see links, tables and pictures. Images from the web load only after Show images.",
+      "Review: Order by Priority, Newest or Oldest, remembered in this browser.",
+      "Review cards show the topics of the conversation.",
+      "Add to topic: Create works in the background; if it fails, a message takes you back to the filled form. New category lets you add your own topic categories.",
+      "New page scrollbar on a computer: a pearl shows how far you are, red knots mark P1 items."
+    ]
+  },
+  {
+    "version": "0.1.39",
+    "date": "2026-11-30",
+    "title": "Gmail stars in the places that were missing",
+    "notes": [
+      "Gmail star icons also show on Customers (last email), in Activity, and on the split-topic cards in Insights. The 0.1.18 note said everywhere, but these were missing.",
+      "Fixed: if the stars could not be loaded (for example while the app restarts), the icons stayed missing until the next scan or a page refresh. The app now tries again by itself.",
+      "Help → Gmail stars lists where the icon shows and where it does not (the [1] source links and emails sent from the app in Activity)."
+    ]
+  },
+  {
+    "version": "0.1.38",
+    "date": "2026-11-30",
+    "title": "Home, easier Review and conversations, company logos kept",
+    "notes": [
+      "New first page, Home: critical tasks, reminders and important emails for today or this week, with scorecards and charts on top. Show on Home on Review cards and conversations.",
+      "Review: edit the reply draft before you approve it.",
+      "Review: Keep latest only keeps the newest email of each conversation shown and moves the older Inbox ones to Handled, after your approval. Cards show how many emails are in the Inbox.",
+      "Review: a newsletter or machine mail is no longer suggested as Draft reply.",
+      "Conversation: newest email first. Click a sender to fold that email; Fold all / Unfold all.",
+      "My assistant: instructions that say Trash also read automatic Inbox mail, and can only suggest Trash there. My assistant and the Review summaries use your person and company cards.",
+      "Company logos are saved and not read from the web again on their own. A logo that fails to load is asked for again, and some sites that did not answer are tried a second time.",
+      "Gmail star icons show the right type and color.",
+      "Pages use the full width of the screen on a computer, and the side menu group titles stand out."
+    ]
+  },
+  {
     "version": "0.1.37",
     "date": "2026-11-29",
     "title": "Suggested company types: your no stays",

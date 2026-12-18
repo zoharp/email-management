@@ -14,7 +14,7 @@ export const colorOf = (s) => (ORDER.indexOf(s) >= 0 ? SLOTS[ORDER.indexOf(s)] :
 export const usd = (n) => (n == null ? '—' : n === 0 ? '$0' : n < 0.01 ? '$' + n.toFixed(4) : n < 100 ? '$' + n.toFixed(2) : '$' + Math.round(n).toLocaleString('en-US'))
 const day = (d) => new Date(d + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
 const when = (iso) => new Date(iso).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-const RANGES = [[7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']]
+const RANGES = [[1, 'Today'], [7, '7 days'], [30, '30 days'], [90, '90 days'], [0, 'All time']]
 
 export default function Usage() {
   const [days, setDays] = useState(() => +(localStorage.getItem('om-usage-days') || 30))
@@ -25,19 +25,19 @@ export default function Usage() {
   if (!d) return <Loading err={err} />
   const share = (c) => (d.period.cost ? Math.round(c / d.period.cost * 100) : 0)
   return <div className="stack">
-    <div className="between"><h1 className="h1">Claude usage and cost</h1>
+    <div className="between"><h1 className="h1">Claude usage and cost <Hint id="usage"><span className="hp">Every Claude call the app makes is counted here with its cost; click a feature to see its calls.</span><span className="hp">To pay less: set a <b>Daily limit</b> below, and pick cheaper models in Settings → <b>Claude models</b>. Newsletters, invites and junk are never summarized by Claude; short conversations wait for your click.</span></Hint></h1>
       <div className="pills" role="group" aria-label="Period">{RANGES.map(([v, l]) =>
         <button key={v} className={'pill' + (days === v ? ' on' : '')} onClick={() => setDays(v)}>{l}</button>)}</div></div>
-    <Hint id="usage">Every Claude call the app makes is counted here with its cost; click a feature to see its calls.</Hint>
 
     <div className="kpis">
       <Kpi label="All time" value={usd(d.total.cost)} sub={`${fmtN(d.total.calls)} calls`} />
       <Kpi label="This month" value={usd(d.month.cost)} sub={`${fmtN(d.month.calls)} calls`} />
       <Kpi label="Today" value={usd(d.today.cost)} sub={`${fmtN(d.today.calls)} calls`} />
-      <Kpi label={days ? `Last ${days} days` : 'Selected period'} value={usd(d.period.cost)}
+      <Kpi label={days === 1 ? 'Selected: today' : days ? `Last ${days} days` : 'Selected period'} value={usd(d.period.cost)}
         sub={`${fmtN(d.period.calls)} calls · avg ${usd(d.period.calls ? d.period.cost / d.period.calls : 0)}`} />
     </div>
     <Credit c={d.credit} onSaved={load} />
+    <Limit limit={d.daily_limit} today={d.today.cost} onSaved={load} />
 
     <div className="card"><p className="cap">Cost per day, by feature</p><DayBars data={d.by_day} sources={d.sources} /></div>
 
@@ -61,6 +61,28 @@ export default function Usage() {
 
     <div className="card"><p className="cap">Features</p><FeatureGrid rows={d.by_source} share={share} pick={setSource} picked={source} /></div>
     <Calls rows={d.calls} source={source} label={d.sources[source] || source} clear={() => setSource('')} />
+  </div>
+}
+
+// Daily limit for automatic calls (D85): card summaries, briefs on open and My assistant stop for the day at the limit
+function Limit({ limit, today, onSaved }) {
+  const [edit, setEdit] = useState(false); const [v, setV] = useState(''); const [err, setErr] = useState('')
+  if (limit == null) return null
+  const save = (amount) => post('/usage/daily-limit', { amount }).then(() => { setEdit(false); setErr(''); onSaved() }).catch((e) => setErr(e.message))
+  const hit = today >= limit
+  return <div className="card" aria-label="Daily limit">
+    <div className="between"><p className="cap" style={{ margin: 0 }}>Daily limit</p>
+      {!edit && <button className="btn2 small" onClick={() => { setV(String(limit)); setEdit(true) }}>Change</button>}</div>
+    <div><b>{usd(limit)}</b> a day · today {usd(today)}{hit && <b className="err"> · reached</b>}</div>
+    <span className="meta">When today's cost reaches it, the app stops calling Claude by itself (card summaries, conversation
+      summaries on open, My assistant) until tomorrow. What you click still runs: Summarize, Write the draft, Ask Claude, topic briefs.
+      $0 = only what you click.</span>
+    {edit && <form className="row" onSubmit={(e) => { e.preventDefault(); save(v) }}>
+      <label className="sr" htmlFor="dlimit">Daily limit in dollars</label>
+      <input id="dlimit" className="inp" inputMode="decimal" style={{ maxWidth: 120 }} value={v} onChange={(e) => setV(e.target.value)} autoFocus />
+      <button className="btn small">Save</button><button type="button" className="btn2 small" onClick={() => setEdit(false)}>Cancel</button>
+      <button type="button" className="btn2 small" onClick={() => save(null)}>Default ($1)</button></form>}
+    {err && <span className="err">{err}</span>}
   </div>
 }
 
@@ -194,6 +216,7 @@ export function UsageTile({ onPick }) {
     <span className="meta">Claude cost</span>
     <span className="usagev">{usd(t.total.cost)}</span>
     <span className="meta">This month {usd(t.month.cost)} · today {usd(t.today.cost)}</span>
+    {t.daily_limit != null && t.today.cost >= t.daily_limit && <span className="meta err" title="Automatic Claude calls wait until tomorrow; what you click still runs">Daily limit reached</span>}
     {c && <><span className="creditbar"><span style={{ width: pct + '%' }} className={pct > 85 ? 'low' : ''} /></span>
       <span className="meta">{usd(c.left)} credit left</span></>}
   </button>

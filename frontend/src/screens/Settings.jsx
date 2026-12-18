@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import Star from '../Star.jsx'
 import { api, post, del } from '../lib.js'
 import { Hint, Loading, go } from '../App.jsx'
 
@@ -7,8 +8,7 @@ export function Settings({ status, reload }) {
   if (!status) return <Loading />
   const toggle = (enabled) => post('/settings/live-writes', { enabled, confirm: typed }).then(() => { setTyped(''); setErr(null); reload() }).catch((e) => setErr(e.message))
   return <div className="stack" style={{ maxWidth: 820 }}>
-    <h1 className="h1">Settings</h1>
-    <Hint id="settings">The app sends an email only if you <b>Allow sending</b> here, and only after you approve that email. Drafts are saved only when you click Save draft. Labels and Trash need <b>Allow Gmail changes</b> once, then the switch below.</Hint>
+    <h1 className="h1">Settings <Hint id="settings">The app sends an email only if you <b>Allow sending</b> here, and only after you approve that email. Drafts are saved only when you click Save draft. Labels and Trash need <b>Allow Gmail changes</b> once, then the switch below.</Hint></h1>
     <div className="card stack">
       <p className="cap">Gmail</p>
       <div className="item"><span>Account</span><b style={{ wordBreak: 'break-all' }}>{status.email}</b></div>
@@ -53,8 +53,39 @@ export function Settings({ status, reload }) {
       {!status.gmail_can_write && <div className="meta">Labels and Trash also need <b>Allow Gmail changes</b> above, so they are refused for now. Drafts do not need this switch.</div>}
       {err && <div className="err">{err}</div>}
     </div>}
+    <ModelsCard />
     <SemanticCard />
     <div className="card stack"><p className="cap">About</p><div className="item"><span>Version</span><span>{status.version} · <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/releases')}>Release notes</button></span></div></div>
+  </div>
+}
+
+function ModelsCard() {
+  const [s, setS] = useState(null); const [err, setErr] = useState(null)
+  useEffect(() => { api('/settings/models').then(setS).catch((e) => setErr(e.message)) }, [])
+  if (!s) return err ? <div className="err">{err}</div> : null
+  const save = (body) => post('/settings/models', body).then((r) => { setS(r); setErr(null) }).catch((e) => setErr(e.message))
+  const name = (id) => (s.choices.find((c) => c.id === id) || { name: id }).name
+  return <div className="card stack" id="set-models">
+    <p className="cap">Claude models <Hint id="models">Cheapest first: <b>Haiku</b> for many short jobs, <b>Sonnet</b> for reading long conversations, <b>Opus</b> only where quality matters most. Each feature says which fits.</Hint></p>
+    <div className="txt">Which Claude model each feature uses. A change applies from the next Claude call. After a change, check
+      the quality on a few cards and the cost on <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/usage')}>Claude usage</button>.
+      To cap what you pay, set the <b>Daily limit</b> there.</div>
+    <ul className="meta" style={{ margin: 0, paddingLeft: 18 }}>{s.choices.map((c) => <li key={c.id}><b>{c.name}</b>: {c.note}</li>)}</ul>
+    {s.features.map((f) => <div key={f.id} style={{ borderTop: '1px solid var(--line, #eee)', paddingTop: 8 }}>
+      <div className="item">
+        <span><b>{f.name}</b></span>
+        <select className="inp" style={{ width: 'auto' }} value={f.model} aria-label={f.name} onChange={(e) => save({ [f.id]: e.target.value })}>
+          {s.choices.map((c) => <option key={c.id} value={c.id}>{c.name}{c.id === f.default ? ' (recommended)' : ''}</option>)}
+        </select>
+      </div>
+      {f.hint && <div className="meta">{f.hint}{f.model !== f.default ? ` Recommended: ${name(f.default)}.` : ''}</div>}
+    </div>)}
+    <div className="row">
+      <button className="btn2" onClick={() => save({ all: 'claude-opus-5-5' })}>All back to Opus</button>
+      <button className="btn2" onClick={() => save(Object.fromEntries(s.features.map((f) => [f.id, 'default'])))}>Defaults</button>
+    </div>
+    <div className="meta"><b>Defaults</b> puts every feature back on its recommended model.</div>
+    {err && <div className="err">{err}</div>}
   </div>
 }
 
@@ -89,22 +120,33 @@ function ReleaseNotes({ open = 0 }) {
 export function ReleaseNotesScreen({ status }) {
   useEffect(() => { if (status?.version) localStorage.setItem(SEEN, status.version) }, [status?.version])
   return <div className="stack">
-    <h1 className="h1">Release notes</h1>
-    <Hint id="releases">What changed in each version, newest first. You are on version {status?.version}.</Hint>
+    <h1 className="h1">Release notes <Hint id="releases">What changed in each version, newest first. You are on version {status?.version}.</Hint></h1>
     <div className="card stack"><ReleaseNotes open={1} /></div>
   </div>
 }
 
+const UNDOABLE = ['handled', 'latest', 'trash', 'trash_thread', 'reply', 'follow']
+
 export function Activity() {
-  const [d, setD] = useState(null); const [err, setErr] = useState(null)
-  useEffect(() => { api('/activity').then(setD).catch(setErr) }, [])
+  const [d, setD] = useState(null); const [err, setErr] = useState(null); const [busy, setBusy] = useState(null); const [msg, setMsg] = useState('')
+  const load = () => api('/activity').then(setD).catch(setErr)
+  useEffect(() => { load() }, [])
+  // Undo (D78): puts back only what this action changed; a sent email cannot be undone
+  const undo = (a) => {
+    setBusy(a.item); setMsg('')
+    post('/actions/undo', { item_ids: [a.item] }).then((r) => { const x = r.items[0]; if (!x.ok) setMsg(x.detail) })
+      .catch((e) => setMsg(e.message)).finally(() => { setBusy(null); load() })
+  }
   return <div className="stack">
-    <h1 className="h1">Activity</h1>
-    <Hint id="activity">Every change you approved in Gmail, with the exact messages and the result.</Hint>
+    <h1 className="h1">Activity <Hint id="activity">Every change you approved in Gmail, with the exact messages and the result. Undo puts one back as it was.</Hint></h1>
+    {msg && <div className="err">{msg}</div>}
     {!d ? <Loading err={err} /> : d.length === 0 ? <div className="empty">No changes yet.</div> : <div className="tblwrap"><table className="tbl"><thead><tr><th>When</th><th>Action</th><th>Conversation</th><th>Messages</th><th>Result</th></tr></thead><tbody>
-      {d.map((a, n) => <tr key={n}><td className="meta" style={{ whiteSpace: 'nowrap' }}>{(a.finished_at || a.approved_at || '').replace('T', ' ').slice(0, 16)}</td><td>{a.action}</td><td>{a.subject}</td>
+      {d.map((a, n) => <tr key={n}><td className="meta" style={{ whiteSpace: 'nowrap' }}>{(a.finished_at || a.approved_at || '').replace('T', ' ').slice(0, 16)}</td><td>{a.action}</td><td><Star id={a.gmail_thread_id} />{a.subject}</td>
         <td className="meta" style={{ wordBreak: 'break-all' }}>{JSON.parse(a.target_ids || '[]').join(', ') || '—'}</td>
-        <td><span className={'tag' + (a.result === 'done' ? ' ok' : ' warn')}>{a.result}</span>{a.result_detail && <div className="meta">{a.result_detail}</div>}</td></tr>)}
+        <td><span className={'tag' + (a.undone_at ? '' : a.result === 'done' ? ' ok' : ' warn')}>{a.undone_at ? 'undone' : a.result}</span>{a.result_detail && <div className="meta">{a.result_detail}</div>}
+          {a.undo_detail && <div className="meta">{a.undo_detail}</div>}
+          {a.item && a.result === 'done' && !a.undone_at && UNDOABLE.includes(a.action) &&
+            <button className="lnk" style={{ padding: 0, minHeight: 0 }} disabled={busy === a.item} onClick={() => undo(a)}>{busy === a.item ? 'Undoing…' : 'Undo'}</button>}</td></tr>)}
     </tbody></table></div>}
   </div>
 }

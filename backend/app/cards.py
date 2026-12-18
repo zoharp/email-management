@@ -9,6 +9,7 @@ import json
 import re
 from html import escape
 
+from . import keyfacts
 from .classify import domain
 
 MAX_CARDS = 8
@@ -48,14 +49,14 @@ def _org(con, user_id, oid=None, email=None):
                        (oid, user_id)).fetchone()
 
 
-def recipients(rows, my_emails=(), reply_all=False, extra=()):
+def recipients(rows, my_emails=(), reply_all=False, extra=(), to=None):
     """Who the reply goes to, the person answered first: sender of the latest incoming message, then (reply all) its
-    To / Cc, then addresses the user added."""
+    To / Cc, then addresses the user added. `to`: the To line the user changed, instead of the sender (R124)."""
     mine = {e.lower() for e in my_emails}
     last_in = next((r for r in reversed(rows) if r["direction"] == "in"), None)
     out = []
     if last_in:
-        out.append(last_in["from_email"])
+        out += [last_in["from_email"]] if to is None else to
         if reply_all:
             out += _arr(last_in.get("to_emails")) + _arr(last_in.get("cc_emails"))
     out += list(extra or [])
@@ -75,15 +76,21 @@ def for_emails(con, user_id, emails) -> dict:
         p = _person_by_email(con, user_id, e)
         o = _org(con, user_id, p["org_id"] if p and p["org_id"] else None, None if p and p["org_id"] else e)
         if p:
-            people.append({**dict(p), "org": o["name"] if o else None, "main": e == emails[0]})
+            people.append({**dict(p), "org": o["name"] if o else None, "main": e == emails[0],
+                           "key_facts": keyfacts.lines(con, user_id, person=p["id"])})
         if o and o["id"] not in org_ids:
             org_ids.append(o["id"])
-            orgs.append(dict(o))
+            orgs.append({**dict(o), "key_facts": keyfacts.lines(con, user_id, org=o["id"])})
     return {"people": people, "orgs": orgs}
 
 
 def _has_card(x):
-    return bool((x.get("notes") or "").strip() or (x.get("instructions") or "").strip())
+    return bool((x.get("notes") or "").strip() or (x.get("instructions") or "").strip() or x.get("key_facts"))
+
+
+def _facts(x):
+    """Key facts & links (R195): one line each."""
+    return ["Key facts:\n" + "\n".join("- " + f[:SHORT_CHARS] for f in x["key_facts"])] if x.get("key_facts") else []
 
 
 def block(cards: dict) -> str:
@@ -102,6 +109,7 @@ def block(cards: dict) -> str:
             lines.append("About: " + p["notes"].strip()[:FIELD_CHARS])
         if (p.get("instructions") or "").strip():
             lines.append("How to work with them: " + p["instructions"].strip()[:FIELD_CHARS])
+        lines += _facts(p)
         parts.append("\n".join(lines) + "\n</person>")
     for o in cards["orgs"]:
         if not _has_card(o):
@@ -111,6 +119,7 @@ def block(cards: dict) -> str:
             lines.append("About: " + o["notes"].strip()[:FIELD_CHARS])
         if (o.get("instructions") or "").strip():
             lines.append("How to work with them: " + o["instructions"].strip()[:FIELD_CHARS])
+        lines += _facts(o)
         parts.append("\n".join(lines) + "\n</company>")
     return ("<cards>\n" + "\n".join(parts) + "\n</cards>\n\n") if parts else ""
 
@@ -135,6 +144,7 @@ def block_for(con, user_id, convos: dict) -> str:
         for f, label in (("notes", "About"), ("instructions", "How to work with them")):
             if (x.get(f) or "").strip():
                 lines.append(f"{label}: {x[f].strip()[:SHORT_CHARS]}")
+        lines += _facts(x)
         parts.append("\n".join(lines) + f"\n</{tag}>")
     return ("<cards>\n" + "\n".join(parts) + "\n</cards>\n\n") if parts else ""
 

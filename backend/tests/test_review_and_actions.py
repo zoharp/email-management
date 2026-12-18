@@ -135,6 +135,32 @@ def test_follow_up_task_survives_handling(env):
 import pytest  # noqa: E402
 
 
+# R148: moved to Trash / Spam / Handled (in the app or in Gmail, seen by the next update) -> not on Review
+@pytest.mark.parametrize("label", ["TRASH", "SPAM", fixtures.HANDLED])
+def test_trashed_or_handled_mail_leaves_review(env, label):
+    from app.sync import _Resolver, store_thread
+    assert "t-today-halden" in _today(env)
+    for m in [m for m in env.gm.messages.values() if m["threadId"] == "t-today-halden"]:
+        keep = [l for l in m["labelIds"] if l != "INBOX"] if label == fixtures.HANDLED else m["labelIds"]
+        m["labelIds"] = [*keep, label]          # Trash / Spam with INBOX kept: Review must still leave it out
+    store_thread(env.con, env.mid, _Resolver(env.con, env.uid, env.me), env.gm.get_thread("t-today-halden"))
+    assert "t-today-halden" not in _today(env)
+
+
+# R216: moved back to the Inbox in Gmail, 0. Handled label still on -> on Review again, and Move to Handled works again
+def test_back_in_inbox_with_handled_label_shows_again(env):
+    from app.sync import _Resolver, store_thread
+    eid = _today(env)["t-today-halden"]["eligible_message_id"]
+    _run(env, [{"gmail_thread_id": "t-today-halden", "action": "handled", "eligible_message_id": eid}])
+    assert "t-today-halden" not in _today(env)
+    env.gm.external_relabel(eid, add=["INBOX"])        # Gmail "Move to Inbox" from a search: the label stays
+    store_thread(env.con, env.mid, _Resolver(env.con, env.uid, env.me), env.gm.get_thread("t-today-halden"))
+    assert "t-today-halden" in _today(env)
+    p, res = _run(env, [{"gmail_thread_id": "t-today-halden", "action": "handled", "eligible_message_id": eid}])
+    assert p["items"][0]["targets"] == [eid] and res["batch"]["status"] == "done"
+    assert "INBOX" not in env.gm.messages[eid]["labelIds"]
+
+
 def _m(i, *labels, d="in"):
     return {"gmail_message_id": str(i), "label_ids": list(labels), "direction": d, "internal_ms": i}
 
@@ -145,7 +171,8 @@ def _m(i, *labels, d="in"):
     ([_m(1), _m(2, "L_H")], [], []),                                     # newest already handled: leave the older alone
     ([_m(1), _m(2, d="out")], [], []),                                   # I wrote last
     ([_m(1), _m(2, "TRASH")], ["1"], []),                                # never relabel Trash
-    ([_m(1, "INBOX"), _m(2, "INBOX")], ["2", "1"], ["2", "1"])])
+    ([_m(1, "INBOX"), _m(2, "INBOX")], ["2", "1"], ["2", "1"]),
+    ([_m(1), _m(2, "INBOX", "L_H")], ["2"], ["2"])])                     # back in the Inbox, label still on (R216)
 def test_move_to_handled_targets(msgs, insights, review):
     from app.actions import _targets
     assert _targets("handled", msgs, "L_H", None, close=True) == insights
@@ -184,6 +211,7 @@ def test_edited_draft_is_what_is_saved(env):
     assert not env.gm.drafts
     assert run({"t-today-halden": "My own words"})["batch"]["status"] == "done"
     d, = env.gm.drafts.values()
-    assert d["body"] == "My own words" and d["to"] == ["dana.w@haldensurgical.test"]
+    assert d["body"].startswith("My own words") and d["to"] == ["dana.w@haldensurgical.test"]
+    assert "wrote:" in d["body"] and "> Can you give us a date" in d["body"]   # the edit keeps the quote (R151)
     run({"t-today-halden": "later"})                              # a finished batch never changes
-    assert [x["body"] for x in env.gm.drafts.values()] == ["My own words"]
+    assert [x["body"].split(chr(10))[0] for x in env.gm.drafts.values()] == ["My own words"]

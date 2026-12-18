@@ -3,7 +3,7 @@ A work type ("GE maintenance") remembers how to treat similar mail; Review then 
 App state only: never writes to Gmail."""
 import re
 
-from . import topics
+from . import tasklink, topics
 from .classify import domain
 
 PRIOS = ("P1", "P2", "P3")
@@ -65,10 +65,13 @@ def for_threads(con, user_id, gids) -> dict:
         f"WHERE h.user_id=? AND h.gmail_thread_id IN ({q})", [user_id, *gids])}
 
 
-def thread_topics(con, user_id, gid) -> list[dict]:
-    return [dict(r) for r in con.execute(
-        "SELECT t.key, t.title FROM topic_threads tt JOIN topics t ON t.id=tt.topic_id "
-        "WHERE tt.gmail_thread_id=? AND tt.excluded=0 AND t.user_id=?", (gid, user_id))]
+def topic_map(con, user_id) -> dict:
+    """{gmail_thread_id: [{id, key, title, icon}]}: the topics each conversation was added to (not taken out), as on its page."""
+    out = {}
+    for r in con.execute("SELECT tt.gmail_thread_id gid, t.id, t.key, t.title, t.icon FROM topic_threads tt JOIN topics t ON t.id=tt.topic_id "
+                         "WHERE t.user_id=? AND tt.excluded=0 ORDER BY t.title", (user_id,)):
+        out.setdefault(r["gid"], []).append({"id": r["id"], "key": r["key"], "title": r["title"], "icon": r["icon"]})
+    return out
 
 
 def apply_to(item: dict, handled: dict | None, wt: dict | None):
@@ -87,7 +90,8 @@ def apply_to(item: dict, handled: dict | None, wt: dict | None):
         item["priority"] = wt["priority"]
     if wt["owners"]:
         item["owner"] = wt["owners"]
-        item["next_action"] = item.get("next_action") or f"{wt['owners']} to handle."
+        if not item.get("replied_ms"):                     # already answered: nothing next
+            item["next_action"] = item.get("next_action") or f"{wt['owners']} to handle."
     if wt["action"] in ACTIONS and item["disposition"] in ("reply", "follow", "keep", "latest"):
         item["disposition"] = wt["action"]
     item["reason"] = f"Looks like {wt['name']} (you taught this). " + item["reason"]
@@ -144,7 +148,11 @@ def save(con, user_id, mailbox_id, gid, *, priority=None, owners="", work_type=N
         title = (f"{name}: " if name else "") + (subject or t["subject"] or "(no subject)")
         key = "review:" + gid
         row = con.execute("SELECT id FROM tasks WHERE user_id=? AND dedup_key=?", (user_id, key)).fetchone()
-        if row:
+        open_task = None if row else tasklink.find_open(con, user_id, t["id"])
+        if open_task:          # the conversation already has an open task (maybe on an earlier thread): update that one
+            task_id = tasklink.update(con, open_task, thread_id=t["id"], source_message_id=source_message_id, priority=priority)
+            con.execute("UPDATE tasks SET owner=COALESCE(?, owner) WHERE id=?", (owners or None, task_id))
+        elif row:
             task_id = row[0]
             con.execute("UPDATE tasks SET title=?, owner=?, priority=COALESCE(?, priority), "
                         "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?", (title, owners or None, priority, task_id))

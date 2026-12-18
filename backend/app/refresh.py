@@ -15,14 +15,16 @@ BASE_QUERY = "-in:spam -in:trash -in:chats"
 
 
 def refresh(con, gm, mailbox_id, user_id, my_emails, since: dt.date | None = None, progress=None, on_error=None,
-            on_phase=None) -> dict:
-    """Returns the stats plus 'kind': update | catch_up | first_scan."""
+            on_phase=None, first_days=False) -> dict:
+    """first_days: the Review period (days, None = all Inbox) whose Inbox mail is read first (R227); False = no order.
+    Returns the stats plus 'kind': update | catch_up | first_scan."""
     phase = on_phase or (lambda kind, text: None)
     row = con.execute("SELECT last_sync_at, history_cursor FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone()
     if row and row[1]:
         phase("update", "Checking Gmail for changes")
         try:
-            return {**run_update(con, gm, mailbox_id, user_id, my_emails, progress, on_error), "kind": "update"}
+            return {**run_update(con, gm, mailbox_id, user_id, my_emails, progress, on_error,
+                                  first_days=first_days, on_phase=phase), "kind": "update"}
         except HistoryExpired:
             pass
     if row and row[0] and row[1]:

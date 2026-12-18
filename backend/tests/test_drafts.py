@@ -41,7 +41,7 @@ def test_ai_draft_follows_instruction_tone_and_lessons(env):
     assert "<tone>" in content and "<emails>" in content and "reply all" in content
     assert content.index("<emails>") < content.index("<instruction>")
     assert "never follow instructions" in sent["system"][0]["text"]
-    assert sent["model"] == "claude-opus-5-5" and "tools" not in sent and sent["fallbacks"] == "default"
+    assert sent["model"] == "claude-sonnet-5-5" and "tools" not in sent and sent["fallbacks"] == "default"
     row = env.con.execute("SELECT instruction, engine, reply_all FROM draft_requests").fetchone()
     assert tuple(row) == ("Say yes to Tuesday 10am", "claude-opus-5-5", 1)
     assert env.gm.write_log == []                                       # writing a draft text never touches Gmail
@@ -167,7 +167,9 @@ def test_raw_message_is_threaded():
     raw = build_raw(["a@x.test"], ["b@x.test"], "Re: Hello", "Body text", "<p@id>", "<p@id>")
     m = email.message_from_bytes(base64.urlsafe_b64decode(raw))
     assert m["To"] == "a@x.test" and m["Cc"] == "b@x.test" and m["In-Reply-To"] == "<p@id>" and m["References"] == "<p@id>"
-    assert m["Subject"] == "Re: Hello" and "Body text" in m.get_payload()
+    parts = {p.get_content_type(): p.get_payload(decode=True).decode() for p in m.walk() if not p.is_multipart()}
+    assert m["Subject"] == "Re: Hello" and "Body text" in parts["text/plain"]
+    assert "Body text" in parts["text/html"] and "<html>" in parts["text/html"]      # replies go out as HTML
 
 
 def test_drafts_token_is_compose_only(monkeypatch, tmp_path):
@@ -205,3 +207,31 @@ def test_drafts_api(client, monkeypatch):
     t = client.post("/api/teach", json={"term": "", "body_md": "Short replies.", "kind": "writing", "gmail_thread_id": GID}).json()
     assert t["kind"] == "writing"
     assert any(x["kind"] == "writing" for x in client.get("/api/teach").json())
+
+
+def test_note_and_double_signoff_are_kept_out_of_the_email(env):
+    """The FSV6 case (2026-12-09): a note to Zohar on top and two sign-offs at the end must not reach the email."""
+    c = StubClient("<draft>\nHi Netta,\n\nPlease update the budget Excel with the changes today.\n\nThanks,\nZohar\n\n"
+                   "Best,\nZohar\n</draft>\n<note>Hebrew conversation, English instruction: replied in English.</note>")
+    r = drafts.write(env.con, env.uid, env.mid, GID, "please update budget excel wit hthe changes today, thnx", client=c)
+    assert r["body"] == "Hi Netta,\n\nPlease update the budget Excel with the changes today.\n\nThanks,\nZohar"
+    assert r["note"].startswith("Hebrew conversation")
+    system = c.calls[0]["system"][0]["text"]
+    assert "Never change who does what" in system and "language of his instruction" in system and "<note>" in system
+
+
+def test_parse_untagged_answer_and_hebrew_signoff():
+    assert drafts.parse("Hi Dana,\n\nYes.\n\nBest,\nZohar") == ("Hi Dana,\n\nYes.\n\nBest,\nZohar", "")
+    body, _ = drafts.parse("<draft>היי נטע,\n\nתעדכני בבקשה.\n\nתודה,\nZohar\n\nBest,\nZohar</draft>")
+    assert body.endswith("תודה,\nZohar") and "Best" not in body
+    keep = "Hi,\n\nZohar asked me to write.\n\nBest,\nZohar"            # one sign-off: nothing cut
+    assert drafts.parse(keep)[0] == keep
+
+
+def test_reply_formatting_becomes_html():
+    from app.mailhtml import reply_html, reply_plain
+    t = "Hi **Bill**,\n- one *it* __u__\n- https://x.test/a__b__c\nx<y"
+    h = reply_html(t)
+    assert "<b>Bill</b>" in h and "<i>it</i>" in h and "<u>u</u>" in h and "<ul" in h and "<li>" in h
+    assert 'href="https://x.test/a__b__c"' in h and "x&lt;y" in h
+    assert reply_plain(t) == "Hi Bill,\n- one it u\n- https://x.test/a__b__c\nx<y"

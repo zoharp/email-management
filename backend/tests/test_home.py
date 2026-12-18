@@ -122,3 +122,50 @@ def test_reply_time_is_the_median_of_my_replies(env):
     env.con.execute("UPDATE threads SET latest_ms=? WHERE id=?", (env.now_ms - 18 * H, t))
     s = home.stats(env.con, env.uid, env.mid, TODAY, "America/New_York", fixtures.ME)
     assert s["reply_h"] == 3 and s["reply_prev_h"] is None
+
+
+def test_momentum_counts_tasks_and_waiting_mail_once(env):
+    TZ = "America/New_York"
+    m = home.momentum(env.con, env.uid, env.mid, TODAY, TZ, days=30)
+    assert len(m["days"]) == 30 and m["days"][-1]["day"] == TODAY.isoformat()
+    base = m["days"][-1]["open"]
+    assert all(d["open"] >= 0 and d["new"] >= 0 and d["closed"] >= 0 for d in m["days"])
+    # A task on a conversation already waiting for me replaces it: the count does not change
+    waiting = env.con.execute("SELECT t.id FROM threads t JOIN messages m ON m.thread_id=t.id AND m.direction='in' AND m.is_bulk=0 "
+                              "JOIN message_labels l ON l.message_id=m.id AND l.label_id='INBOX' WHERE t.excluded IS NULL "
+                              "AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.thread_id=t.id AND o.direction='out' "
+                              "AND o.internal_ms>m.internal_ms) AND m.internal_ms=(SELECT MAX(internal_ms) FROM messages x "
+                              "WHERE x.thread_id=t.id AND x.direction='in') LIMIT 1").fetchone()[0]
+    env.con.execute("INSERT INTO tasks(user_id,thread_id,title,priority,dedup_key,created_at) VALUES (?,?,'T','P2','t','2026-11-27T12:00:00Z')",
+                    (env.uid, waiting))
+    after = home.momentum(env.con, env.uid, env.mid, TODAY, TZ, days=30)["days"]
+    assert after[-1]["open"] == base
+    # A task without a conversation adds one; done today closes it
+    task(env, "solo", "P3")
+    env.con.execute("UPDATE tasks SET created_at='2026-11-20T12:00:00Z' WHERE title='solo'")
+    mid = home.momentum(env.con, env.uid, env.mid, TODAY, TZ, days=30)["days"]
+    assert mid[-1]["open"] == base + 1
+    env.con.execute("UPDATE tasks SET status='Done', updated_at='2026-11-28T15:00:00Z' WHERE title='solo'")
+    last = home.momentum(env.con, env.uid, env.mid, TODAY, TZ, days=30)["days"]
+    assert last[-1]["open"] == base and last[-2]["open"] == mid[-2]["open"] and last[-1]["closed"] >= 1
+
+
+def test_momentum_new_mail_after_handled_opens_a_new_item(env):
+    TZ, H = "America/New_York", 3_600_000
+    env.con.execute("UPDATE threads SET excluded=1")                       # one clean conversation only
+    t = env.con.execute("INSERT INTO threads(mailbox_id,gmail_thread_id) VALUES (?,'mom')", (env.mid,)).lastrowid
+    noon = int(dt.datetime(2026, 11, 20, 12, tzinfo=dt.timezone.utc).timestamp() * 1000)
+
+    def mail(i, day):
+        m = env.con.execute("INSERT INTO messages(mailbox_id,gmail_message_id,thread_id,internal_ms,direction) VALUES (?,?,?,?,'in')",
+                            (env.mid, f"mom{i}", t, noon + day * 24 * H)).lastrowid
+        env.con.execute("INSERT INTO message_labels(message_id,label_id) VALUES (?,'INBOX')", (m,))
+    mail(1, 0)                                                               # Nov 20: a person writes
+    b = env.con.execute("INSERT INTO action_batches(mailbox_id,idempotency_key,confirm_hash,actor) VALUES (?,'k','h','me')",
+                        (env.mid,)).lastrowid
+    env.con.execute("INSERT INTO action_items(batch_id,thread_id,action,target_ids,expected_revision,expected_latest_id,result,"
+                    "finished_at) VALUES (?,?,'handled','[]','r','x','done','2026-11-22T12:00:00Z')", (b, t))   # Nov 22: Handled
+    mail(2, 4)                                                               # Nov 24: they write again
+    d = {x["day"][-2:]: x for x in home.momentum(env.con, env.uid, env.mid, TODAY, TZ, days=30)["days"]}
+    assert (d["20"]["new"], d["22"]["closed"], d["23"]["open"]) == (1, 1, 0)
+    assert (d["24"]["new"], d["28"]["open"]) == (1, 1)                       # a new open item, still waiting

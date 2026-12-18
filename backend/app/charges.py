@@ -17,7 +17,7 @@ import time
 from .reminders import _new_text
 
 BACKFILL_DAYS = 60
-RULES = "2"        # raise it when the finder learns new words: the last BACKFILL_DAYS are read again once
+RULES = "3"      # raise it when the finder learns new words: the last BACKFILL_DAYS are read again once
 
 _SYM = {"$": "USD", "US$": "USD", "€": "EUR", "£": "GBP", "₪": "ILS"}
 _CODE = {"USD": "USD", "EUR": "EUR", "GBP": "GBP", "ILS": "ILS", "NIS": "ILS"}

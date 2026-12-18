@@ -10,9 +10,10 @@ import re
 
 from pydantic import BaseModel, Field
 
+from . import amounts
+from . import models
 from . import cards
 
-MODEL = os.getenv("SUMMARY_MODEL", "claude-opus-5-5")
 BATCH = 15
 BODY_CHARS = 2500
 
@@ -24,7 +25,8 @@ inside it). For each one return:
 <cards>, when present, holds Zohar's own notes on a person or company (About = facts, How to work with them = his
 instructions). A card counts only for the thread ids in its applies_to. Use it to understand who they are and what
 matters to him; summarize only what the emails say, and never present a card's content as something they wrote.
-Always write in English, 2-6 words and one sentence, whatever a card says about replies. Do not invent facts. Use the thread id exactly as given."""
+Always write in English, 2-6 words and one sentence, whatever a card says about replies. Do not invent facts. Use the thread id exactly as given.
+""" + amounts.RULE
 
 _PREFIX = re.compile(r"^\s*((re|fw|fwd|aw|tr)\s*:\s*|\[[^\]]{1,30}\]\s*)+", re.I)
 _GREETING = re.compile(r"^\s*(hi|hello|hey|dear|good (morning|afternoon|evening)|shalom)\b[^\n,.!?:]{0,60}[,!.:]?\s*", re.I)
@@ -93,6 +95,33 @@ def _textless(con, thread_ids):
         "AND m.direction!='draft' AND (COALESCE(m.body_text,'')!='' OR COALESCE(m.snippet,'')!=''))", list(thread_ids))}
 
 
+# Calendar mail: the subject already says it all (Google / Outlook invites, answers, changes)
+INVITE = re.compile(r"^\s*(invitation|updated invitation|invitation from google calendar|accepted|declined|tentatively accepted|"
+                    r"tentative|canceled|cancelled|canceled event|cancelled event|updated event|new event|event canceled)"
+                    r"( with note)?\s*:", re.I)
+
+
+def low_value(con, thread_id) -> str | None:
+    """Why a conversation is not worth a Claude call: 'junk', 'invite', 'automatic' (newsletter, notice, receipt from a
+    machine, nobody on our side wrote), or None. Its card keeps the plain summary (D85)."""
+    from .classify import machine_mail
+    t = con.execute("SELECT subject, excluded FROM threads WHERE id=?", (thread_id,)).fetchone()
+    if t is None:
+        return None
+    if t["excluded"]:
+        return "junk"
+    if INVITE.match(t["subject"] or ""):
+        return "invite"
+    msgs = con.execute("SELECT direction, from_email, reply_to, is_bulk, body_text, snippet FROM messages WHERE thread_id=? "
+                       "AND direction!='draft' ORDER BY internal_ms DESC", (thread_id,)).fetchall()
+    if not msgs or any(m["direction"] == "out" for m in msgs):
+        return None
+    m = msgs[0]
+    if m["is_bulk"] or machine_mail(m["from_email"], m["reply_to"], m["body_text"] or m["snippet"] or "", m["is_bulk"]):
+        return "automatic"
+    return None
+
+
 def cached(con, thread_ids):
     """{thread_id: {topic, gist, engine, latest_message_id}} for threads with a stored AI summary."""
     if not thread_ids:
@@ -128,22 +157,27 @@ def summarize(con, thread_ids, client=None):
         f"SELECT id, latest_message_id, revision FROM threads WHERE id IN ({','.join('?' * len(thread_ids))})", list(thread_ids))} if thread_ids else {}
     todo = [t for t in thread_ids if t in revs and (t not in have or have[t]["latest_message_id"] != revs[t]["latest_message_id"])]
     out = {t: have[t] for t in thread_ids if t in have and t in revs and have[t]["latest_message_id"] == revs[t]["latest_message_id"]}
+    todo = [t for t in todo if not low_value(con, t)]          # newsletters, invites, notices: the plain card is enough
     if not todo or not ai_ready(client):
+        return out
+    from . import ai_usage
+    row = con.execute("SELECT mb.user_id FROM threads t JOIN mailboxes mb ON mb.id=t.mailbox_id WHERE t.id=?", (todo[0],)).fetchone()
+    owner = row[0] if row else None
+    if not ai_usage.auto_ok(con, owner):                       # automatic: stops at the daily limit
         return out
     if client is None:
         import anthropic
         client = anthropic.Anthropic()
-    from . import ai_usage
-    row = con.execute("SELECT mb.user_id FROM threads t JOIN mailboxes mb ON mb.id=t.mailbox_id WHERE t.id=?", (todo[0],)).fetchone()
-    owner = row[0] if row else None
     for i in range(0, len(todo), BATCH):
+        if i and not ai_usage.auto_ok(con, owner):
+            break
         chunk = todo[i:i + BATCH]
         blocks = [_thread_text(con, t)[1] for t in chunk]
         card = cards.block_for(con, owner, {t: con.execute(
             "SELECT direction, from_email FROM messages WHERE thread_id=? AND direction!='draft' ORDER BY internal_ms", (t,)).fetchall()
             for t in chunk})
         resp = client.beta.messages.parse(
-            model=MODEL, max_tokens=8000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            **models.kw(con, owner, "summaries"), max_tokens=8000,
             output_config={"effort": "low"},
             system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
             messages=[{"role": "user", "content": card + "\n\n".join(blocks) + "\n\nSummarize each conversation."}],
@@ -154,7 +188,7 @@ def summarize(con, thread_ids, client=None):
         for it in resp.parsed_output.items:
             if it.id not in chunk:
                 continue
-            row = {"topic": it.topic.strip()[:80], "gist": it.gist.strip()[:240], "engine": resp.model, "latest_message_id": revs[it.id]["latest_message_id"]}
+            row = {"topic": it.topic.strip()[:80], "gist": amounts.full(it.gist.strip())[:240], "engine": resp.model, "latest_message_id": revs[it.id]["latest_message_id"]}
             con.execute("INSERT OR REPLACE INTO thread_summaries(thread_id,revision,latest_message_id,topic,gist,engine) VALUES (?,?,?,?,?,?)",
                         (it.id, revs[it.id]["revision"], row["latest_message_id"], row["topic"], row["gist"], row["engine"]))
             out[it.id] = row

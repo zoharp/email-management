@@ -1,7 +1,7 @@
 """Google sign-in for the web app. Normal sign-in asks for identity only (`openid email`). "Connect Gmail" asks once
 more for `gmail.readonly` (offline) and the backend keeps that token in backend/secrets/token_readonly.json, so the
 app can scan by itself. Allow drafts (gmail.compose) and Allow Gmail changes (gmail.modify) are separate consents with
-their own token files; neither is ever merged into the read token. Allow sending (gmail.send, D69) is a
+their own token files; neither is ever merged into the read token. Allow sending (gmail.send, D70) is a
 fourth, separate consent and token file.
 
 Uses the same Desktop OAuth client as the scan (backend/secrets/client_secret.json). Desktop clients accept a
@@ -70,7 +70,7 @@ def session_email(cookie: str | None) -> str | None:
 GMAIL_READONLY = "https://www.googleapis.com/auth/gmail.readonly"
 GMAIL_COMPOSE = "https://www.googleapis.com/auth/gmail.compose"     # drafts only in this app (D31)
 GMAIL_MODIFY = "https://www.googleapis.com/auth/gmail.modify"       # labels + Trash only in this app (D37)
-GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"           # one approved email at a time (D69)
+GMAIL_SEND = "https://www.googleapis.com/auth/gmail.send"           # one approved email at a time (D70)
 
 
 def start(redirect_uri: str, gmail: bool = False, drafts: bool = False, modify: bool = False,
@@ -79,7 +79,7 @@ def start(redirect_uri: str, gmail: bool = False, drafts: bool = False, modify: 
     gmail=True also asks for read-only Gmail access with a refresh token (consent screen shown once).
     drafts=True asks for gmail.compose only (Allow drafts), as its own token: never merged with the read-only one.
     modify=True asks for gmail.modify only (Allow Gmail changes: labels, Trash), as its own token too (D37).
-    outgoing=True asks for gmail.send only (Allow sending), as its own token too (D69)."""
+    outgoing=True asks for gmail.send only (Allow sending), as its own token too (D70)."""
     cfg = client_config()
     state, verifier = secrets.token_urlsafe(24), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()

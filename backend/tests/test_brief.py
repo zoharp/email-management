@@ -60,8 +60,8 @@ class Fake:
                                usage=SimpleNamespace(input_tokens=100, output_tokens=10))
 
 
-def up(env, tid, fake, adapter=None):
-    return brief.update(env.con, env.uid, env.mid, tid, adapter, client=fake)
+def up(env, tid, fake, adapter=None, click=False):
+    return brief.update(env.con, env.uid, env.mid, tid, adapter, client=fake, click=click)
 
 
 def test_forward_is_split_into_single_emails():
@@ -137,7 +137,9 @@ def test_gmail_down_keeps_going_and_tries_again_later(env):
         def get_thread(self, tid):
             raise RuntimeError("offline")
     fake = Fake()
-    v = up(env, "tf", fake, Down())
+    v = up(env, "tf", fake, Down())                                          # 2 emails known: waits for a click (D85)
+    assert v["gmail_error"] and not v["brief"] and v["why_not"] == "short" and len(fake.prompts) == 0
+    v = up(env, "tf", fake, Down(), click=True)
     assert v["gmail_error"] and v["brief"] and v["pending"]
     v = up(env, "tf", fake, env.gm)                                          # the history arrives: added, not redone
     assert OLD1 in fake.prompts[1] and "relevant holders" not in fake.prompts[1] and not v["pending"]
@@ -177,4 +179,25 @@ def test_endpoint_without_key_shows_the_earlier_emails(monkeypatch):
     with TestClient(main.app) as c:
         v = c.post("/api/threads/t-today-tomas/brief").json()
         assert v["brief"] is None and v["ai_ready"] is False and "December 18" in v["earlier"][0]["text"]
+        assert v["names"] and not any("@" in n for n in v["names"])   # R176: who wrote, highlighted in the summary
         assert c.get("/api/threads/none/brief").status_code == 404
+
+
+def test_brief_waits_for_a_click_on_short_or_automatic_mail_and_skips_thanks(env, monkeypatch):
+    """D85: two emails or a newsletter = Summarize button; a 'Thanks!' reply adds nothing; the daily limit stops auto."""
+    from app import ai_usage
+    put(env, "ts", raw("s1", "ts", "Can you send the quote?", 1796000000000, subject="Quote"),
+        raw("s2", "ts", "Sent it this morning, see attached.", 1796000100000, "Me <zohar@orcanos.test>", subject="Re: Quote"))
+    fake = Fake()
+    v = up(env, "ts", fake)
+    assert v["can_ask"] and not v["auto"] and v["why_not"] == "short" and len(fake.prompts) == 0
+    assert up(env, "ts", fake, click=True)["brief"] and len(fake.prompts) == 1
+    put(env, "ts", raw("s3", "ts", "Thanks!", 1796000200000, subject="Re: Quote"))
+    v = up(env, "ts", fake, click=True)
+    assert len(fake.prompts) == 1 and not v["pending"]                       # nothing worth a call
+    put(env, "tf", raw("f1", "tf", FORWARD, 1796000000000))
+    ai_usage.set_daily_limit(env.con, env.uid, 0)
+    v = up(env, "tf", fake)
+    assert v["why_not"] == "limit" and not v["brief"] and len(fake.prompts) == 1
+    ai_usage.set_daily_limit(env.con, env.uid, None)
+    assert up(env, "tf", fake)["brief"] and len(fake.prompts) == 2

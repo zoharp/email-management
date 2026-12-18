@@ -27,7 +27,6 @@ const ICON = {
   'The app': 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM12 2v3M12 19v3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M2 12h3M19 12h3M4.9 19.1L7 17M17 7l2.1-2.1',
 }
 const Icon = ({ g, size = 16 }) => ICON[g] ? <svg className="helpicon" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={ICON[g]} /></svg> : null
-const resetHints = () => { Object.keys(localStorage).filter((k) => k.startsWith('om-hint-')).forEach((k) => localStorage.removeItem(k)); alert('Hints are back on every screen.') }
 
 export default function Help({ param }) {
   const [pages, setPages] = useState(null); const [err, setErr] = useState(null)
@@ -64,7 +63,6 @@ export default function Help({ param }) {
               <div className="helpboxhead"><Icon g={g} size={18} />{g}</div>
               {ps.map((p) => <button key={p.slug} className="lnk" onClick={() => open(p)}>{p.title}</button>)}</div>)}
           </div>
-          <div className="meta" style={{ marginTop: 18 }}>Closed a hint by mistake? <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={resetHints}>Show all hints again</button></div>
         </>}
       </article>
       <div className="helppager">

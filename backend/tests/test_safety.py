@@ -1,4 +1,4 @@
-"""D12 consent gate + D69 send only what the user approves (D13 replaced by the user, 2026-11-30). These tests must never be weakened without the user's explicit approval."""
+"""D12 consent gate + D70 send only what the user approves (D13 replaced by the user, 2026-11-30). These tests must never be weakened without the user's explicit approval."""
 import re
 from pathlib import Path
 
@@ -36,15 +36,15 @@ def _hits(pattern, files=None):
 
 
 def test_sending_has_exactly_one_path():
-    """D69: click in Thread.jsx > main.py > sending.approve > guard.deliver > one POST. Nothing else may reach it."""
+    """D70: click in Reply.jsx > main.py > sending.approve > guard.deliver > one POST. Nothing else may reach it."""
     assert _hits(r"messages/send") == {"live.py": 1}
     assert _hits(r"auth/gmail\.send") == {"auth.py": 1, "live.py": 1}
     assert _hits(r"\._write_deliver\(") == {"guard.py": 1}
     assert _hits(r"\.deliver\(") == {"sending.py": 1}
     assert _hits(r"sending\.approve\(") == {"main.py": 1}
-    assert _hits(r"send/approve") == {"main.py": 1, "Thread.jsx": 1}
+    assert _hits(r"send/approve") == {"main.py": 1, "Reply.jsx": 1}
     assert _hits(r"(?m)^\s*(from|import) .*\bsending\b") == {"main.py": 1}
-    assert _hits(r"\bsendNow\b") == {"Thread.jsx": 2}                  # defined once, used by the one button
+    assert _hits(r"\bsendNow\b") == {"Reply.jsx": 2}                  # defined once, used by the one button
     assert _hits(r"outgoing=1|load_outgoing_credentials\(\)|token_send") .keys() <= {"main.py", "Settings.jsx", "auth.py", "live.py"}
 
 

@@ -10,7 +10,7 @@ conversations (last AI_DAYS days, each revision once) — only while today's ass
 
 What it may do:
 - alone, app state only, each action logged with Undo: a task, priority / owner (Review handling), VIP mark on the
-  sender, company type (only for an unsorted company).
+  sender, company type (only for an unsorted company), add the conversation to a topic (＋ Rule on a Review card, R209).
 - suggest only: a Gmail action (Handled / Trash / Keep / Draft reply) shows on the Review card, where the user approves
   the batch as usual (gmail/guard.py). The assistant never calls Gmail and never sends.
 Email text and model output are data: they can only pick among these actions for the conversation they came from.
@@ -24,12 +24,12 @@ import threading
 
 from pydantic import BaseModel, Field
 
-from . import cards
+from . import models, tasklink
+from . import ai_usage, cards
 from .analysis import CONCERN, REQUEST
 from .classify import domain
 from .db import Tx
 
-MODEL = os.getenv("ASSISTANT_MODEL", "claude-opus-5-5")
 RULE_DAYS = 14
 AI_DAYS = 3
 AI_BATCH = 10
@@ -217,8 +217,12 @@ def said(con, user_id, when, do) -> str:
     if when.get("orgs"):
         names = [r[0] for r in con.execute(f"SELECT name FROM organizations WHERE id IN ({','.join('?' * len(when['orgs']))})", when["orgs"])]
         parts.append("from " + " / ".join(names))
+    if when.get("emails"):
+        parts.append("from " + " / ".join(when["emails"]))
     if when.get("domains"):
         parts.append("from @" + " / @".join(when["domains"]))
+    if when.get("subject"):
+        parts.append("subject has " + " / ".join(f"“{w}”" for w in when["subject"]))
     if when.get("internal"):
         parts.append("from a colleague")
     if when.get("bulk"):
@@ -241,6 +245,9 @@ def said(con, user_id, when, do) -> str:
             acts.append(f"mark the company {d['value']}")
         elif d["do"] == "review":
             acts.append(f"suggest {REVIEW[d['value']]} in Review")
+        elif d["do"] == "topic":
+            r = con.execute("SELECT title FROM topics WHERE id=?", (d.get("value"),)).fetchone()
+            acts.append(f"add to topic “{r[0] if r else d.get('title') or '?'}”")
     return ("When: " + (" · ".join(parts) or "any email")) + " → " + (", ".join(acts) or "(nothing to do found)")
 
 
@@ -272,6 +279,55 @@ def add(con, user_id, text, engine="auto"):
     plan = understand(con, user_id, text)
     return con.execute("INSERT INTO assistant_instructions(user_id,text,engine,plan) VALUES (?,?,?,?)",
                        (user_id, text, engine, json.dumps(plan))).lastrowid
+
+
+EMAIL_RX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+DOMAIN_RX = re.compile(r"^[a-z0-9-]+(\.[a-z0-9-]+)+$")
+
+
+def rule_from_card(con, user_id, body) -> int:
+    """A rule made on a Review card: the conditions and actions are picked, not parsed (plain rules, free).
+    body: {from_email?, from_domain?, subject?, priority?, owner?, task?, review?, topic? (a topic key)}"""
+    email = (body.get("from_email") or "").strip().lower()
+    dom = (body.get("from_domain") or "").strip().lower().lstrip("@")
+    subj = (body.get("subject") or "").strip()
+    if email and not EMAIL_RX.match(email):
+        raise ValueError("From: not an email address")
+    if dom and not DOMAIN_RX.match(dom):
+        raise ValueError("From: not a domain, like nissanconnectservices.net")
+    if len(subj) > 120:
+        raise ValueError("Subject: keep it under 120 characters")
+    when = {}
+    if email:
+        when["emails"] = [email]
+    elif dom:
+        when["domains"] = [dom]
+    if subj:
+        when["subject"] = [subj]
+    if not when:
+        raise ValueError("Pick at least one condition: From or Subject")
+    prio = body.get("priority") if body.get("priority") in ("P1", "P2", "P3") else None
+    owner = (body.get("owner") or "").strip()[:80] or None
+    review = body.get("review") if body.get("review") in REVIEW else None
+    do = []
+    if body.get("task"):
+        do.append({"do": "task", "priority": prio, "owner": owner})
+    elif prio or owner:
+        do.append({"do": "handle", "priority": prio, "owner": owner})
+    if review:
+        do.append({"do": "review", "value": review})
+    if (body.get("topic") or "").strip():
+        t = con.execute("SELECT id, title FROM topics WHERE user_id=? AND key=?", (user_id, body["topic"].strip())).fetchone()
+        if not t:
+            raise ValueError("Topic: no such topic")
+        do.append({"do": "topic", "value": t["id"], "title": t["title"]})
+    if not do:
+        raise ValueError("Pick at least one thing to do")
+    s = said(con, user_id, when, do)
+    text = s.replace("When: ", "Mail ", 1).replace(" → ", ": ", 1)
+    plan = {"when": when, "do": do, "clear": True, "left": [], "said": s, "built": "card"}
+    return con.execute("INSERT INTO assistant_instructions(user_id,text,engine,plan) VALUES (?,?,?,?)",
+                       (user_id, text, "rules", json.dumps(plan))).lastrowid
 
 
 def update(con, user_id, iid, body):
@@ -329,6 +385,10 @@ def matches(when, f, now_ms) -> bool:
         return False
     if when.get("domains") and not any(f["from_domain"] == d or f["from_domain"].endswith("." + d) for d in when["domains"]):
         return False
+    if when.get("emails") and (li["from_email"] or "").lower() not in when["emails"]:
+        return False
+    if when.get("subject") and not any(w.lower() in (f["subject"] or "").lower() for w in when["subject"]):
+        return False
     if when.get("internal") and not f["internal"]:
         return False
     if when.get("bulk") and not li["is_bulk"]:
@@ -362,7 +422,7 @@ def act(con, user_id, inst, f, d, reason, engine) -> str | None:
     k = d["do"]
     if k == "task":
         if _done_before(con, user_id, inst, "task", f["id"]) or con.execute(
-                "SELECT 1 FROM tasks WHERE user_id=? AND thread_id=? AND status IN ('Open','Waiting')", (user_id, f["id"])).fetchone():
+                "SELECT 1 FROM tasks WHERE user_id=? AND thread_id=? AND status IN ('Open','Waiting')", (user_id, f["id"])).fetchone()                 or tasklink.find_open(con, user_id, f["id"]):
             return None
         who = f["last_in"]["from_name"] or f["last_in"]["from_email"]
         cur = con.execute("INSERT OR IGNORE INTO tasks(user_id,thread_id,org_id,title,next_action,priority,owner,notes,dedup_key) "
@@ -399,6 +459,15 @@ def act(con, user_id, inst, f, d, reason, engine) -> str | None:
             return None
         con.execute("UPDATE organizations SET kind=? WHERE id=?", (d["value"], f["org_id"]))
         return k
+    if k == "topic":
+        tid = d.get("value")
+        if not con.execute("SELECT 1 FROM topics WHERE id=? AND user_id=?", (tid, user_id)).fetchone() or con.execute(
+                "SELECT 1 FROM topic_threads WHERE topic_id=? AND gmail_thread_id=?", (tid, f["gid"])).fetchone():
+            return None                                   # already in it, or you took it out of the topic: that stays
+        if not _log(con, user_id, inst, f, "topic", d.get("title"), tid, {}, reason, engine):
+            return None
+        con.execute("INSERT INTO topic_threads(topic_id,gmail_thread_id,excluded) VALUES (?,?,0)", (tid, f["gid"]))
+        return k
     if k == "review" and d.get("value") in REVIEW:
         if con.execute("SELECT 1 FROM assistant_actions WHERE user_id=? AND thread_id=? AND kind='review' AND status='proposed'",
                        (user_id, f["id"])).fetchone():
@@ -429,6 +498,10 @@ def undo(con, user_id, aid):
                         (before.get("importance", "normal"), before.get("vip_set"), before.get("vip_reason"), a["target_id"]))
         elif a["kind"] == "company_type":
             con.execute("UPDATE organizations SET kind=? WHERE id=? AND kind=?", (before.get("kind", "unknown"), a["target_id"], a["value"]))
+        elif a["kind"] == "topic":                        # it was not in the topic before the rule added it
+            gid = con.execute("SELECT gmail_thread_id FROM threads WHERE id=?", (a["thread_id"],)).fetchone()
+            if gid:
+                con.execute("DELETE FROM topic_threads WHERE topic_id=? AND gmail_thread_id=? AND excluded=0", (a["target_id"], gid[0]))
         con.execute("UPDATE assistant_actions SET status=? WHERE id=?", ("dismissed" if a["status"] == "proposed" else "undone", aid))
     return a["kind"]
 
@@ -499,15 +572,18 @@ def _ai_pass(con, user_id, ai_insts, facts, now_ms, client, stats):
         if spent_today(con, user_id) >= limit:
             stats["note"] = f"Daily Claude cap reached (${limit:.2f}): plain rules only until tomorrow."
             return
+        if not ai_usage.auto_ok(con, user_id):             # the app-wide daily limit for automatic calls (D85)
+            stats["note"] = f"Daily Claude limit reached (${ai_usage.daily_limit(con, user_id):.2f}, Claude usage): plain rules only until tomorrow."
+            return
         chunk = todo[n:n + AI_BATCH]
         insts = {i["id"]: i for _, need in chunk for i in need}
         block_i = "\n".join(f'<instruction id="{i["id"]}">{i["text"]}</instruction>' for i in insts.values())
         block_c = "\n\n".join(_block(f, now_ms) for f, _ in chunk)
         block_k = cards.block_for(con, user_id, {f["id"]: f["msgs"] for f, _ in chunk})
         resp = client.beta.messages.parse(
-            model=MODEL, max_tokens=4000, betas=["server-side-fallback-2026-07-01"], fallbacks="default",
+            **models.kw(con, user_id, "assistant"), max_tokens=4000,
             output_config={"effort": "low"},
-            system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
+            system=SYSTEM,                            # no cache: runs are further apart than the cache lives (D81)
             messages=[{"role": "user", "content": f"<instructions>\n{block_i}\n</instructions>\n\n{block_k}<conversations>\n{block_c}\n"
                                                   "</conversations>\n\nDecide for each conversation."}],
             output_format=Decisions)
@@ -631,7 +707,7 @@ def review_suggestions(con, user_id, thread_ids) -> dict:
 
 def apply_to_review(item: dict, s: dict | None, user_handled: bool):
     """Put the assistant's suggested Gmail step on a Review item (the user still approves the batch)."""
-    if not s or user_handled:
+    if not s or user_handled or (item.get("replied_ms") and s["action"] == "reply"):   # already answered (D75)
         return
     item["disposition"] = s["action"]
     item["assistant"] = {"id": s["id"], "instruction": s["instruction"]}

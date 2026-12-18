@@ -56,6 +56,10 @@ def star_map(con, mailbox_id) -> dict:
             "FROM message_labels s JOIN messages m ON m.id=s.message_id JOIN threads t ON t.id=m.thread_id "
             "WHERE s.label_id='STARRED' AND t.mailbox_id=? AND m.direction!='draft' ORDER BY m.internal_ms", (mailbox_id,)):
         out[gid] = star_types(ids.split(","))[0]
+    # The type picked in the app, when Gmail did not take it (D80): only while Gmail shows a plain star
+    for gid, t in con.execute("SELECT gmail_thread_id, star_type FROM star_choices WHERE mailbox_id=?", (mailbox_id,)):
+        if out.get(gid) == "Starred" and t in STAR_TYPES:
+            out[gid] = STAR_TYPES[t]
     return out
 
 
@@ -129,7 +133,9 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
         if tlabels & {"TRASH", "SPAM"}:
             continue
         # Gmail labels the messages present when you move a thread; mail that arrives later is not handled.
-        handled = bool(handled_id and handled_id in (msgs[-1]["labels"] or "").split(","))
+        # Inbox wins (R216): moved back to the Inbox in Gmail = not handled, even with the label still on
+        last = (msgs[-1]["labels"] or "").split(",")
+        handled = bool(handled_id and handled_id in last and "INBOX" not in last)
         shown = display_labels(sorted(tlabels), names)
         if first["direction"] == "in" and first["person_id"]:
             P[first["person_id"]]["started"] += 1
@@ -234,6 +240,7 @@ def analyze(con, mailbox_id, since: dt.date, until: dt.date, now_ms: int, tz="Am
         firsts.sort(key=lambda x: x["internal_ms"])
         if len(firsts) >= 3 and _h(firsts[-1]["internal_ms"] - firsts[0]["internal_ms"]) / 24 <= 60:
             fragmented.append({"org": firsts[0]["org"], "subject": firsts[0]["subject"], "threads": len(firsts),
+                               "ids": [x["gtid"] for x in firsts],
                                "hint": "Same topic split across several threads. Reply in one thread and link the rest."})
 
     people_out = []

@@ -4,7 +4,7 @@ import { api, post, patch, put, del, fmtDate } from '../lib.js'
 import { go, Hint, Loading } from '../App.jsx'
 
 // My assistant (017): standing instructions it follows after every scan; what it did, each with Undo.
-const KIND = { task: 'Made a task', handle: 'Set handling', vip: 'Marked VIP', company_type: 'Set company type', review: 'Suggested in Review' }
+const KIND = { task: 'Made a task', handle: 'Set handling', vip: 'Marked VIP', company_type: 'Set company type', review: 'Suggested in Review', topic: 'Added to topic' }
 const ENGINE = [['auto', 'Automatic'], ['rules', 'Plain rules'], ['ai', 'Claude']]
 
 function Uses({ i }) {
@@ -35,10 +35,9 @@ export default function Assistant() {
   if (!d) return <Loading err={err} />
   const pending = d.actions.filter((a) => a.status === 'proposed' && !a.outdated).length
   return <div className="stack">
-    <div className="between"><h1 className="h1">My assistant</h1>
+    <div className="between"><h1 className="h1">My assistant <Hint id="assistant">Write what you want done. After every scan the assistant does it: tasks, priority, owner, VIP, company type. Gmail steps wait in Review for your OK. Undo anything below.</Hint></h1>
       <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={d.on} aria-label="Assistant on"
         onChange={() => put('/assistant/settings', { on: !d.on }).then(setD).catch(fail)} /> {d.on ? 'On' : 'Off'}</label></div>
-    <Hint id="assistant">Write what you want done. After every scan the assistant does it: tasks, priority, owner, VIP, company type. Gmail steps wait in Review for your OK. Undo anything below.</Hint>
 
     <div className="card stack">
       <label className="lbl" htmlFor="as-new">New instruction</label>

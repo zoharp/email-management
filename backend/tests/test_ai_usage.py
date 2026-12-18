@@ -61,6 +61,9 @@ def test_days_are_local_days(env):
     assert [d["calls"] for d in s["by_day"]] == [0, 0, 0, 0, 0, 0, 2]
     assert s["today"]["calls"] == s["period"]["calls"] == 2
     assert ai_usage.tile(env.con, env.uid, TODAY + dt.timedelta(days=1))["today"]["calls"] == 0
+    one = ai_usage.summary(env.con, env.uid, TODAY, days=1)                                  # the Today range
+    assert len(one["by_day"]) == 1 and one["period"]["calls"] == 2 and len(one["calls"]) == 2
+    assert ai_usage.summary(env.con, env.uid, TODAY + dt.timedelta(days=1), days=1)["period"]["calls"] == 0
 
 
 class FakeClient:
@@ -95,5 +98,10 @@ def test_usage_api(client):
     s = client.get("/api/usage?days=30").json()
     assert len(s["by_day"]) == 30 and "Reply drafts" in s["sources"].values()
     assert client.post("/api/usage/credit", json={"amount": "abc"}).status_code == 400
+    assert t["daily_limit"] == 1.0                                            # D85 default
+    assert client.post("/api/usage/daily-limit", json={"amount": 0.5}).json()["daily_limit"] == 0.5
+    assert client.get("/api/usage?days=1").json()["daily_limit"] == 0.5
+    assert client.post("/api/usage/daily-limit", json={"amount": -1}).status_code == 400
+    assert client.post("/api/usage/daily-limit", json={"amount": None}).json()["daily_limit"] == 1.0
     assert client.post("/api/usage/credit", json={"amount": 25}).json()["credit"]["amount"] == 25
     assert client.post("/api/usage/credit", json={"amount": None}).json()["credit"] is None

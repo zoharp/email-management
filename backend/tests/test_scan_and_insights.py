@@ -110,7 +110,7 @@ def test_playbook_markdown_round_trip(env):
     env.con.execute("INSERT INTO sender_rules(user_id,match_type,pattern,treatment,note) VALUES (?, 'email', 'x@y.test', 'junk', 'noise')", (env.uid,))
     files = playbook.export_markdown(env.con, env.uid)
     assert {"tone.md", "sender-rules.md", "vip-people.md"} <= set(files)
-    assert ("email", "x@y.test", "junk", "noise") in playbook.parse_sender_rules(files["sender-rules.md"])
+    assert ("email", "x@y.test", "junk", "noise", "") in playbook.parse_sender_rules(files["sender-rules.md"])
 
 
 def test_new_mail_after_handled_is_not_handled(raw_env):

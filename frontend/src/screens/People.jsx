@@ -1,14 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import Star from '../Star.jsx'
+import { TopicTags } from '../TopicTag.jsx'
 import { CardFields } from './Card.jsx'
+import { List } from './CustomerBrief.jsx'
+import { KeyFacts } from '../KeyFacts.jsx'
+import { LinksBox } from '../Links.jsx'
+import { Rich, OpenItems, nameList, owners } from '../Rich.jsx'
+import { Phone, Address } from '../Contact.jsx'
 import { api, patch, post, del, fmtDate, md } from '../lib.js'
 import { useNav, useTitle } from '../nav.jsx'
 import { go, Hint, Loading } from '../App.jsx'
 import { TypeSelect } from './Crm.jsx'
+import { CAT_LABEL } from '../labels.js'
 import { C_IN, C_OUT, Compare, fmtN, Health, HBars, Heat, Kpi, MonthBars, Spark } from './charts.jsx'
 
-export const CAT_LABEL = { customer: 'Customer', prospect: 'Prospect', partner: 'Partner', contractor: 'Contractor', supplier: 'Supplier',
-  colleague: 'Colleague', investor: 'Investor', advisor: 'Advisor', personal: 'Personal', other: 'Other', unsorted: 'Unsorted' }
 const ago = (iso) => { const m = Math.round((Date.now() - Date.parse(iso)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} d ago` }
 
 // ---------------- People dashboard ----------------
@@ -21,9 +26,8 @@ export function PeopleStats({ q }) {
   const thisYear = new Date().getFullYear()
   const periods = [['3m', '3 months'], ['12m', '12 months'], ['ytd', 'This year'], [String(thisYear - 1), String(thisYear - 1)], ['all', 'All time']]
   return <div className="stack">
-    <div className="between"><h1 className="h1">People dashboard</h1>
+    <div className="between"><h1 className="h1">People dashboard <Hint id="peoplestats">Who you talk to, how much and when, from your kept mail. Numbers are saved, so this opens instantly; <b>Refresh</b> recounts only the conversations that changed.</Hint></h1>
       {d && <CacheBar c={d.cache} busy={busy} onRefresh={() => load(true)} />}</div>
-    <Hint id="peoplestats">Who you talk to, how much and when, from your kept mail. Numbers are saved, so this opens instantly; <b>Refresh</b> recounts only the conversations that changed.</Hint>
     <div className="row">
       <div className="pills" role="group" aria-label="Period">{periods.map(([k, l]) => <button key={k} className={'pill' + (period === k ? ' on' : '')} onClick={() => setPeriod(k)}>{l}</button>)}</div>
       <div className="pills" role="tablist" style={{ marginLeft: 'auto' }}>{[['overview', 'Charts'], ['scores', 'Scorecards'], ['reports', 'Reports']].map(([k, l]) =>
@@ -196,9 +200,12 @@ function Reports({ d, reload }) {
   </div>
 }
 
-// ---------------- One person: edit everything ----------------
-export function Person({ param }) {
+// ---------------- One person: tabs (R180) ----------------
+// Overview = how to reach them (from their signature + what you typed) and, for outside people, the "what to know"
+// summary; then Card, Web profile, Conversations, Activity, Edit.
+export function Person({ param, q }) {
   const [p, setP] = useState(null); const [err, setErr] = useState(null); const [opts, setOpts] = useState(null); const [msg, setMsg] = useState('')
+  const [tab, setTab] = useNav('tab', q?.get?.('tab') || 'overview')
   const load = () => api('/people/' + param).then(setP).catch(setErr)
   useEffect(() => { load(); api('/crm/options').then(setOpts).catch(() => {}) }, [param])
   useTitle(p?.name)
@@ -209,18 +216,57 @@ export function Person({ param }) {
     <input id={'f-' + f} className="inp" key={p.id + f + (p[f] || '')} defaultValue={p[f] || ''} placeholder={ph}
       onBlur={(e) => e.target.value !== (p[f] || '') && save({ [f]: e.target.value })} /></div>
   const s = p.stats
+  const tabs = [['overview', 'Overview'], ['card', 'Card'], ...(p.internal ? [] : [['web', 'Web profile']]),
+    ['conversations', 'Conversations', s.conversations.length], ['activity', 'Activity'], ['edit', 'Edit']]
+  const cur = tabs.some(([k]) => k === tab) ? tab : 'overview'
   return <div className="stack">
-    <div className="between"><div><h1 className="h1">{p.name} {p.importance === 'vip' && <span className="tag warn">VIP</span>}</h1>
-      <div className="meta">{p.org ? <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/org/' + p.org_id)}>{p.org}</button> : 'No company'} · {CAT_LABEL[p.category] || p.category} · {p.internal ? 'Internal' : 'External'}</div></div>
-      <div className="row"><label className="sr" htmlFor="imp">Importance</label>
+    <div className="between"><div><h1 className="h1">{p.name} {p.importance === 'vip' && <span className="tag warn">VIP</span>} <Hint id="person-tabs">Everything about {p.name.split(' ')[0]} in tabs. Phone, role and website come from their email signature by themselves; what you type in Edit wins. Nothing here changes Gmail.</Hint></h1>
+      <div className="meta">{p.role ? p.role + ' · ' : ''}{p.org ? <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/org/' + p.org_id)}>{p.org}</button> : 'No company'} · {CAT_LABEL[p.category] || p.category} · {p.internal ? 'Internal' : 'External'}</div></div>
+      <div className="row"><label className="sr" htmlFor="pstatus">Status</label>
+        <select id="pstatus" className="sel" value={p.active === 0 ? '0' : '1'} onChange={(e) => save({ active: e.target.value === '1' })}><option value="1">Active</option><option value="0">Not active</option></select>
+        <label className="sr" htmlFor="imp">Importance</label>
         <select id="imp" className="sel" value={p.importance} onChange={(e) => save({ importance: e.target.value })}><option value="vip">VIP</option><option value="normal">Normal</option><option value="low">Low</option></select></div></div>
-    <div className="meta">{p.vip_set === 'user' ? <>Importance set by you. <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => save({ importance: 'auto' })}>Let the VIP rules decide</button></>
-      : p.vip_reason ? <>VIP by rule: {p.vip_reason}. </> : <>No VIP rule matches. </>}
-      {p.vip_set !== 'user' && <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/playbook?tab=vip')}>VIP rules</button>}</div>
-    <Hint id="person">Change anything here: name, company, type, VIP, emails, LinkedIn. <b>Write profile</b> sums them up from the web. Changes show in Review, Insights and the dashboard. Nothing here changes Gmail.</Hint>
+    <div className="tabbar" role="tablist" aria-label="Person">{tabs.map(([k, l, n]) =>
+      <button key={k} type="button" role="tab" aria-selected={cur === k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}>{l}{n != null && <span className="n">{n}</span>}</button>)}</div>
     {msg && <div className={msg.startsWith('!') ? 'err' : 'ok'}>{msg.replace(/^! /, '')}</div>}
-    <div className="cols">
+
+    {cur === 'overview' && <div className="cols">
       <div className="wide stack">
+        {!p.internal && <PersonBrief pid={p.id} />}
+        {(p.notes || p.instructions) && <div className="card stack"><div className="between"><p className="cap">Card</p><button className="lnk" onClick={() => setTab('card')}>Edit</button></div>
+          {p.notes && <div><b>About:</b> {p.notes}</div>}{p.instructions && <div><b>How to work with them:</b> {p.instructions}</div>}</div>}
+      </div>
+      <div className="narrow stack"><Contact p={p} onEdit={() => setTab('edit')} />
+        <KeyFacts person={p.id} name={p.name.split(' ')[0]} />
+        <LinksBox key={'lk' + p.id} owner={{ person: p.id }} name={p.name.split(' ')[0]} />
+        <div className="card"><p className="cap">With you</p>
+          <div className="kpis two"><Kpi label="From them" value={s.msgs_in} /><Kpi label="From me" value={s.msgs_out} /></div>
+          <div className="meta" style={{ marginTop: 8 }}>First mail {fmtDate(s.first_ms)} · last {fmtDate(s.last_ms)}</div><Spark data={s.monthly} /></div></div>
+    </div>}
+
+    {cur === 'card' && <div className="card stack"><p className="cap">Card</p>
+      <div className="meta">What you know about {p.name.split(' ')[0]} and how to work with them. The AI follows it when it writes a reply to them.</div>
+      <CardFields id={'p' + p.id} item={p} onSave={save} rows={5} /></div>}
+
+    {cur === 'web' && <Profile p={p} run={run} />}
+
+    {cur === 'conversations' && <div className="card">{s.conversations.length ? s.conversations.map((t) => <div key={t.gmail_thread_id} className="item">
+      <button className="lnk" style={{ padding: 0, minHeight: 0, textAlign: 'left' }} onClick={() => go('/thread/' + t.gmail_thread_id)}><Star id={t.gmail_thread_id} />{t.subject || '(no subject)'}</button>
+      <span className="wt-side"><TopicTags id={t.gmail_thread_id} /><span className="meta" style={{ whiteSpace: 'nowrap' }}>{fmtDate(t.latest_ms)} · {t.message_count}</span></span></div>) : <div className="empty">None kept</div>}</div>}
+
+    {cur === 'activity' && <div className="cols">
+      <div className="wide card"><div className="between"><p className="cap">Emails per month</p><span className="meta">all time</span></div><MonthBars data={s.monthly} height={160} /></div>
+      <div className="narrow card"><p className="cap">Scorecard</p>
+        <div className="kpis two"><Kpi label="From them" value={s.msgs_in} sub={`avg ${s.avg_in} words`} /><Kpi label="From me" value={s.msgs_out} sub={`avg ${s.avg_out} words`} />
+          <Kpi label="Conversations" value={s.threads || 0} /><Kpi label="Words total" value={fmtN(s.words_in + s.words_out)} /></div>
+        <div className="meta" style={{ marginTop: 8 }}>First mail {fmtDate(s.first_ms)} · last {fmtDate(s.last_ms)}</div><Spark data={s.monthly} /></div>
+    </div>}
+
+    {cur === 'edit' && <div className="cols">
+      <div className="wide stack">
+        <div className="meta">{p.vip_set === 'user' ? <>Importance set by you. <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => save({ importance: 'auto' })}>Let the VIP rules decide</button></>
+          : p.vip_reason ? <>VIP by rule: {p.vip_reason}. </> : <>No VIP rule matches. </>}
+          {p.vip_set !== 'user' && <button className="lnk" style={{ padding: 0, minHeight: 0 }} onClick={() => go('/playbook?tab=vip')}>VIP rules</button>}</div>
         <div className="card stack"><p className="cap">Details</p>
           <div className="formgrid">
             {field('name', 'Name')}
@@ -232,7 +278,7 @@ export function Person({ param }) {
               <select id="f-cat" className="sel" style={{ width: '100%' }} value={p.category_set || ''} onChange={(e) => save({ category: e.target.value })}>
                 <option value="">{p.category_set ? 'Auto (from the company)' : `Auto — ${CAT_LABEL[p.category] || p.category} (from the company)`}</option>
                 {(opts?.categories || []).map((c) => <option key={c} value={c}>{CAT_LABEL[c]}</option>)}</select></div>
-            {field('role', 'Role / title', 'e.g. QA Director')}
+            {field('role', 'Role / title', p.role_src === 'sig' ? 'from their signature' : 'e.g. QA Director')}
             {field('relationship', 'Relationship', 'e.g. decision maker, reports to me, friend')}
             {field('phone', 'Phone')}
             <div><label className="lbl" htmlFor="f-li">LinkedIn</label>
@@ -242,25 +288,82 @@ export function Person({ param }) {
                 {p.linkedin_src === 'mail' ? 'found in their signature · ' : p.linkedin_src === 'web' ? 'found by the profile · ' : ''}
                 <a href={p.linkedin_search} target="_blank" rel="noreferrer">Find on LinkedIn</a></div></div>
           </div>
+          {(p.role_src === 'sig' || p.phone_src === 'sig') && <div className="meta">Role and phone marked from the signature follow their newest signature. Type your own and it stays; clear it and the signature fills it again.</div>}
         </div>
-        <div className="card stack"><p className="cap">Card</p>
-          <div className="meta">What you know about {p.name.split(' ')[0]} and how to work with them. The AI follows it when it writes a reply to them.</div>
-          <CardFields id={'p' + p.id} item={p} onSave={save} /></div>
-        {!p.internal && <Profile p={p} run={run} />}
-        <div className="card"><div className="between"><p className="cap">Emails per month</p><span className="meta">all time</span></div><MonthBars data={s.monthly} height={120} /></div>
-        <div className="card"><p className="cap">Conversations</p>{s.conversations.length ? s.conversations.map((t) => <div key={t.gmail_thread_id} className="item">
-          <button className="lnk" style={{ padding: 0, minHeight: 0, textAlign: 'left' }} onClick={() => go('/thread/' + t.gmail_thread_id)}><Star id={t.gmail_thread_id} />{t.subject || '(no subject)'}</button>
-          <span className="meta" style={{ whiteSpace: 'nowrap' }}>{fmtDate(t.latest_ms)} · {t.message_count}</span></div>) : <div className="empty">None kept</div>}</div>
       </div>
-      <div className="narrow stack">
-        <div className="card"><p className="cap">Scorecard</p>
-          <div className="kpis two"><Kpi label="From them" value={s.msgs_in} sub={`avg ${s.avg_in} words`} /><Kpi label="From me" value={s.msgs_out} sub={`avg ${s.avg_out} words`} />
-            <Kpi label="Conversations" value={s.threads || 0} /><Kpi label="Words total" value={fmtN(s.words_in + s.words_out)} /></div>
-          <div className="meta" style={{ marginTop: 8 }}>First mail {fmtDate(s.first_ms)} · last {fmtDate(s.last_ms)}</div><Spark data={s.monthly} /></div>
-        <Emails p={p} run={run} />
-        <Merge p={p} run={run} />
-      </div>
-    </div>
+      <div className="narrow stack"><Emails p={p} run={run} /><Merge p={p} run={run} /></div>
+    </div>}
+  </div>
+}
+
+const PHONE_KIND = { mobile: 'Mobile', office: 'Office', phone: 'Phone' }
+
+// How to reach them: what you typed + what their signature says (R180).
+function Contact({ p, onEdit }) {
+  const sig = p.signature
+  const fromSig = (src) => src === 'sig' ? <span className="meta"> · signature</span> : null
+  const phones = [...(p.phone ? [{ number: p.phone, kind: p.phone_src === 'sig' ? (sig?.phones.find((x) => x.number === p.phone)?.kind || 'phone') : 'phone', mine: true }] : []),
+    ...(sig?.phones || []).filter((x) => x.number !== p.phone)]
+  const row = (label, v) => v ? <div className="contact-row"><span className="meta">{label}</span><span>{v}</span></div> : null
+  return <div className="card stack contact-card" aria-label="Contact details"><div className="between"><p className="cap">Contact</p><button className="lnk" onClick={onEdit}>Edit</button></div>
+    {row('Role', p.role && <>{p.role}{fromSig(p.role_src)}</>)}
+    {row('Company', p.org ? <button className="lnk tight" onClick={() => go('/org/' + p.org_id)}>{p.org}</button> : sig?.company)}
+    {row('Email', <>{p.emails.map((e) => <div key={e.email}><a href={'mailto:' + e.email} style={{ wordBreak: 'break-all' }}>{e.email}</a></div>)}
+      {(sig?.emails || []).filter((e) => !p.emails.some((x) => x.email === e)).map((e) => <div key={e} className="meta" style={{ wordBreak: 'break-all' }}>{e} (in signature)</div>)}</>)}
+    {phones.map((x, i) => <React.Fragment key={x.number}>{row(i === 0 || PHONE_KIND[x.kind] !== PHONE_KIND[phones[i - 1].kind] ? PHONE_KIND[x.kind] || 'Phone' : '',
+      <><Phone number={x.number} />{x.mine ? fromSig(p.phone_src) : <span className="meta"> · signature</span>}</>)}</React.Fragment>)}
+    {row('Website', sig?.website && <a href={sig.website} target="_blank" rel="noreferrer">{sig.website.replace(/^https?:\/\//, '')}</a>)}
+    {row('Address', sig?.address && <Address text={sig.address} />)}
+    {row('LinkedIn', p.linkedin_url && <a href={p.linkedin_url} target="_blank" rel="noreferrer">Profile</a>)}
+    {sig?.sig_text ? <details><summary className="meta">Their signature{sig.found_ms ? ', ' + fmtDate(sig.found_ms) : ''}</summary><pre className="sig-text">{sig.sig_text}</pre></details>
+      : !p.internal && <div className="meta">No signature found in their mail yet.</div>}
+  </div>
+}
+
+
+
+// What to know about an outside person: Claude, from a year of your mail with them (R180). Like the customer summary:
+// the first one is written when you open the person (under the daily limit), later only changed conversations are read.
+function PersonBrief({ pid }) {
+  const [d, setD] = useState(null); const [busy, setBusy] = useState(false); const [err, setErr] = useState(null); const [ask, setAsk] = useState(0)
+  useEffect(() => {
+    let live = true
+    const url = '/people/' + pid + '/brief'
+    setErr(null)
+    ;(async () => {
+      try {
+        const v = await api(url)
+        if (!live) return
+        setD(v)
+        if (!v.can_ask || (!ask && v.limit)) return
+        setBusy(true)
+        const u = await post(url, ask ? { click: true } : { first: true })
+        if (live) setD(u)
+      } catch (e) { if (live) setErr(e.message) } finally { if (live) setBusy(false) }
+    })()
+    return () => { live = false }
+  }, [pid, ask])
+  if (!d) return err ? <div className="meta">{err}</div> : null
+  const b = d.brief
+  if (!d.conversations && !b) return <div className="card"><p className="cap">What to know</p><div className="meta">No kept conversations with them in the last year.</div></div>
+  const names = b && nameList([d.name, ...owners(b.open_items)])
+  return <div className="card brief" aria-label="What to know">
+    <div className="meta"><b style={{ color: '#1A1631' }}>What to know</b> · {d.conversations} conversation{d.conversations === 1 ? '' : 's'} this year
+      {b && ' · updated ' + fmtDate(Date.parse(d.updated_at), true)}
+      {busy && <span role="status"> · {b ? `adding ${d.new} changed…` : 'reading your mail with them…'}</span>}</div>
+    {b && <>
+      <div><Rich text={b.who} names={names} /></div>
+      {b.for_me && <div className="me"><b>For you:</b> <Rich text={b.for_me} names={names} /></div>}
+      <List title="Things to know" items={b.to_know} names={names} pin={{ person: pid }} />
+      <OpenItems key={pid} items={b.open_items} scope={'person-' + pid} names={names} />
+      <List title="Recent" items={b.recent} names={names} />
+      {b.topics?.length > 0 && <div className="row" style={{ gap: 6 }}><b>Writes about:</b>{b.topics.map((t) => <span key={t} className="tag">{t}</span>)}</div>}
+    </>}
+    {d.can_ask && !busy && <div className="row">
+      <button className="btn2 small" onClick={() => setAsk(ask + 1)}>{b ? `Add ${d.new} changed conversation${d.new === 1 ? '' : 's'}` : 'Summarize with Claude'}</button>
+      <span className="meta">{d.limit ? "Today's Claude limit is reached (Claude usage): the summary waits for your click." : ''}</span></div>}
+    {!b && !busy && d.ai_ready === false && <div className="meta">Add a Claude key for a summary of this person.</div>}
+    {err && <div className="row"><span className="err">{err}</span><button className="lnk" onClick={() => setAsk(ask + 1)}>Try again</button></div>}
   </div>
 }
 

@@ -1,6 +1,700 @@
 # Changelog
 
 ## Unreleased
+- Review card, opened: the email part is now a framed block — Subject header with sender / date line, then the email text in its own roomy box (larger line height, ~78 characters wide); Next / Owner / Why / Already replied below as a labelled list (`.rv-mail`, `.rv-facts` in Review.jsx + styles.css).
+- Team addresses (support@, sales@, marketing@, billing@, info@ …) get a small tag after the name in the To picker and the To / Cc lines (R243).
+- Shared addresses (support@, sales@, billing@ …) sent by one person for the team ("Prashant from Orcanos") are named after the team ("Orcanos Support") in People and the To picker; existing names fixed at start (R242).
+- Review cards: the AI-written title carries a small ✨ AI mark, and the open card labels the real email line "Subject:", so the two are not confused (R241).
+- Review cards and each email in a conversation show To and Cc under From, with your own address highlighted ("You"); names from People, long lists show +N more (R240).
+- Search box: from:/to: suggestions skip bounce and tracking addresses (HubSpot, bit.ly …) and put names / addresses that start with what you typed first (R238).
+
+## 0.1.104 (2026-12-17)
+- **Home → Momentum:** a person's email after you marked the conversation Handled / Trash / Keep latest in the app now opens a new item (before, it stayed counted as closed until your reply).
+- Tooling (internal): project skill `.claude/skills/document/` — "document" / "document internal" = checklist brief → one Sonnet agent (ready prompt for this repo's files) → `add_changelog.py` + `release_doc.py` → check.
+- Side menu: your email under the logo; each section (Daily / Relationships / Learning) folds on a click, remembered
+  per device; the Claude cost box and account facts stay pinned at the bottom; Gmail / Claude status lines removed
+  from the menu (the top bar already shows them). Top bar stays in place when scrolling.
+- Tooling (internal, no release note): token saving as in traceability-matrix — `tools/add_changelog.py` and
+  `tools/release_doc.py` (release without reading the big files), CLAUDE.md area-prefix rule, `design/docs/TOKEN_SAVING.md`.
+- Search by question (R238, D112): Search → **Read as a question** Off / Local / AI. "emails from abrams (customer) that
+  talk about sandbox last month" → Customer, About, When chips; the rest is searched by words + meaning *inside* the
+  filters (meaning now measured on every email in the filter, `semantic.nearest_in`). Local = CRM names + date words, free;
+  AI = Claude (Settings → Claude models → *Search questions*, Haiku) reads only the question, reading reused for the same
+  question. Cost line under every search + today's AI search spend (Usage source `search`). New filters `to:` and
+  `customer:` (name or email domain); the top box suggests people after from: / to: and companies after customer:.
+  `smartsearch.py`, `SearchBox.jsx`, `/api/search/suggest`, `test_smartsearch.py`.
+- Topic → Conversations (R237): each conversation has a Handled chip — yellow **✓ Handled** button while it is in the Inbox
+  (Move to 0. Handled after preview + Approve, as on Insights), grey **✓ Handled** once handled — and a 📝 note (the same R219
+  note as Review / the conversation page). `TopicConv` in `Topics.jsx`, `in_inbox` from `topics.facts`; Inbox wins (R216).
+- Review cards mark dates in the summary and gist with the date label used in summaries (R236): `dates.js` shared by
+  `Rich.jsx` and `Amounts` (`ChargeTag.jsx`); day ranges with *and / to / until* ("18 and 22 December 2026"). Display only — no summary is rewritten.
+
+## 0.1.103 (2026-12-14)
+- Release note for the R109 fix (one SQLite connection per API thread, `db.ThreadCon`; code listed under 0.1.91, R235).
+  `tests/test_thread_con.py`: a connection per thread, parallel reads while another thread writes.
+
+## 0.1.102 (2026-12-14)
+- Documentation only for R215 / R216 (0.1.86): D111, CODE_MAP row (Review Send row `move` + `om-review-send-handled`;
+  Inbox wins in `review.eligible`, `actions._targets`, `analysis.py`), OPEN_WORK, memory.
+
+## 0.1.101 (2026-12-14)
+- Star types verified live (R234): `users.messages.modify` took `RED_CIRCLE` + `STARRED` (action item 773, Gmail's labels
+  read back after the change); the D80 fallback (`star_choices`) was not needed. Help → Gmail stars: reload Gmail, the star
+  type must be *In use*. No code change.
+- Task notes get the same yellow note style as email notes (`.task-note` in `styles.css`).
+
+## 0.1.100 (2026-12-14)
+- R233: a company page of type Prospect marks *Prospects* in the side menu (`Org` sends `om-org-kind`, `App.jsx`
+  `orgKind` → `active`). Prospect page: *✓ Now a customer* (kind customer + Since = this year if empty, one PATCH);
+  customer page: *↩ Back to prospect*. Since box re-keyed so it shows the filled year.
+
+## 0.1.99 (2026-12-14)
+- Search spelling fixes (R232, D110): `spelling.py` reads `messages_fts_vocab` (049, fts5vocab), words in 2+ emails,
+  trigram candidates then Damerau distance (1 under 8 letters, 2 from 8), most emails wins; cached per mail count
+  (~0.7 s to build on 27k words, ~3 ms a word). Only a word in fewer than 2 emails that starts no common word is fixed.
+  Smart: typed OR fixed words; Exact: fixes only when nothing matches as typed. Meaning search uses the fixed words.
+  `/api/search` returns `fixed`; Search shows *Also searched for*. Hebrew leading prefix letter also tried without it.
+- Ranking: `bm25(messages_fts, 4.0, 1.0, 3.0)` — subject 4, body 1, sender name 3. `test_spelling.py`.
+
+## 0.1.98 (2026-12-14)
+- Documentation only for R223 / R224 (0.1.90, 0.1.91): D109 (Gmail decisions = Inbox state; history typed lists, noise
+  labels skipped), CODE_MAP rows (sync history, reply Cc line), OPEN_WORK, gmail-api skill (history.list quirks).
+
+## 0.1.97 (2026-12-14)
+- Review keeps your place (R225): `sentAndMoved` in `Review.jsx` no longer calls `window.scrollTo(0, 0)`; the
+  *Sent to … Moved to 0. Handled.* message is a toast (`#review-sent`, `.toasts.sent-toast` above the shared toasts,
+  8 s, ✕). Smoke checks the scroll position stays.
+
+## 0.1.96 (2026-12-14)
+- Replies are HTML (R231, D108): `live.build_raw` (send + Gmail drafts) writes multipart/alternative: text/plain =
+  `mailhtml.reply_plain` (marks removed, URLs untouched) + text/html = `mailhtml.reply_html` (lines → `<br>`, `- ` lines →
+  `<ul>`, `**b**` `*i*` `__u__`, links clickable, escaped). Reply box (`Reply.jsx`): `FmtBar` (B / I / U / • List wrap the
+  selection), `pasteFmt` (clipboard HTML → marks via `htmlToMarks`), Send / Save draft boxes render `fmtShow`.
+  `test_drafts.py` (`test_reply_formatting_becomes_html`, threaded test checks both parts).
+
+## 0.1.95 (2026-12-14)
+- To / Cc company logo + colour (R230, D107): `GET /api/orgs-for-emails?emails=` → per address `kind` (internal = own
+  domain or internal org; customer = org kind `customer`; else other) + `id`/`name`/`logo` when a company matches (person's
+  `org_id` first, else `org_domains`, free mail skipped). `RecipLogo.jsx` (`useOrgsFor` cached per address, `OrgMark`,
+  `Addrs`, `recipClass`) on `RecipientInput` chips, Reply To/Cc line, Send box, Review draft line; CSS `.k-internal/customer/other`.
+  `test_api.py`.
+
+## 0.1.94 (2026-12-14)
+- Update resumes where it stopped (R229): `run_update` notes each conversation read in `update_progress` (migration 048,
+  keyed by the start cursor); a stopped run (restart, error, slow-down) skips those on the next run unless Gmail history
+  shows them changed again. The cursor still moves only at the end. `test_update.py`.
+
+## 0.1.93 (2026-12-14)
+- Home Momentum (R228, D106): `home.momentum` (`/api/home/momentum`, 180 days, ~0.3 s on the live DB) gives per day new /
+  closed / open-at-day-end items = open tasks + conversations waiting for me (a person's non-bulk email after my last
+  reply, kept threads); a thread with any task counts only as the task. Close = task Done/Canceled `updated_at`; my next
+  email; an app Handled/Trash/latest/reply action; archived in Gmail = closed the day it came (no date). `HomeMomentum.jsx`
+  (SMA / EMA / MACD / weekly candles, as traceability-matrix `defectMomentum.jsx`), ＋ Add chart + period in localStorage
+  `om-home-momentum`, grid `.homecharts.momcharts`. `test_home.py`, smoke (2 charts, add, ×).
+
+## 0.1.92 (2026-12-14)
+- Inbox first (R227, D105): `sync.inbox_first` puts the changed conversations still in Gmail's Inbox in Review's period
+  first (one `in:inbox after:` list, Gmail's newest-first order), then the rest newest first (history is oldest first).
+  Phases *Inbox, … first* → *Your Inbox is up to date · now the other changes*. Period = `first` in `POST /api/sync`
+  (`syncBody` in `lib.js`: Scan now, Review / Home quick update), kept in `SyncJob.first_days` for automatic updates
+  (default today). A failed list keeps newest first. `test_inbox_first.py`.
+- Dev docs: `CLAUDE.md` cut from 58 KB to 8.5 KB; code map, open work, version history, handover moved to `design/docs/`
+  (token saving, as in traceability-matrix). Feature memories moved to `projects_index.md`.
+
+## 0.1.91 (2026-12-11)
+- Reply box Cc (R224): the *Cc* box (was *Add Cc*) lists the whole Cc line: Reply all's people + added ones, as chips.
+  Removing one of Reply all's people keeps the line as typed (`ccEdit`, `useNav('ccline:')`) and sends `reply_all: false`
+  + `extra_cc` = the line, so `actions.reply_payload` needs no change; Reply / Reply all resets it. `Reply.jsx`.
+  Smoke (phone + desktop): `t-today-kestrel` Reply all shows Rami in Cc, removed = not in the Send box To / Cc.
+- Inbox check on every update (R226): `sync.recheck_inbox` lists Gmail's Inbox (`in:inbox`, one cheap list) and reads
+  again every saved conversation still marked Inbox that Gmail no longer has there, so mail handled in Gmail before
+  0.1.90 (or skipped by history) leaves Review / Home. Fake adapter supports `in:inbox`. `test_update.py`.
+- Random *Internal Server Error* on Review / Home when the app opens or a scan runs (R109): live mode gives each
+  API thread its own SQLite connection (`db.ThreadCon`, `S.con`); 30 parallel calls on a DB copy all pass.
+
+## 0.1.90 (2026-12-10)
+- Only mail still in the Inbox (R223): `sync.changed_thread_ids` reads Gmail history `messagesAdded`, `messagesDeleted`,
+  `labelsAdded`, `labelsRemoved` as well as `messages` (Gmail says `messages` can miss changes), so archive / Trash /
+  0. Handled done in Gmail always reaches the saved labels. A conversation deleted forever in Gmail (404 on update) loses
+  its INBOX label here. Home does the quick update on open (as Review, R148) and reads its lists again on `om-synced`.
+  Label changes that are only UNREAD / IMPORTANT / CATEGORY_* are skipped (`_noise`): no re-read for every email opened in
+  Gmail. Home reads its lists first, then starts the quick update, and retries once if a read fails (R109 clash).
+  Tests: `test_update.py` (typed history lists, deleted for good).
+
+## 0.1.89 (2026-12-10)
+- Help → Reply: how *Write with AI* reads the instruction (you speaking to them, language of the instruction, one
+  sign-off, *AI note to you*), for R218 (shipped in 0.1.86). D104. Smoke: the draft box is `dir="auto"`, no AI note
+  from the template.
+
+## 0.1.88 (2026-12-10)
+- Review topic chips (R179) moved onto the *Order by* line, on the right (R222): `.review-bar` wraps the order row and
+  `TopicFilter`; the *Topics* label is gone, the ⓘ hint sits after *Hide all*; chips 13px / 30px high. Phone: they wrap
+  to the next line. `Review.jsx`, `styles.css`, Help, smoke.
+
+## 0.1.87 (2026-12-10)
+- Review: the *N conversations with a task marked Done* line opens the list of them (R221): subject (opens the
+  conversation), sender, date and *Task ✓ title* (opens the task); click again to close. `doneOpen` in `Review.jsx`,
+  `.done-list` in `styles.css`, smoke, Help.
+
+## 0.1.86 (2026-12-10)
+- Note on an email (R219): 📝 on a Review card (next to the topic ＋) adds a short note, shown in yellow on the card
+  and on the conversation page (📝 Add note there too); Edit / Remove. One per conversation, app only (047
+  `thread_notes`, `notes.py`, `/api/thread-notes`, `NoteTag.jsx`). `test_thread_notes.py`, smoke, Help.
+- AI reply drafts are more faithful (R218): the instruction is Zohar speaking to them, so *please update* asks them and
+  never turns into *I'll update*; the reply is in the language of the instruction unless a card says otherwise; one
+  sign-off only (`drafts.parse` also cuts a second one); the AI's note to Zohar comes back in `<note>`, shown under the
+  draft as *AI note to you (not in the email)*, never inside the email. Draft boxes are `dir="auto"` so Hebrew reads
+  right to left. `test_drafts.py`.
+- Links found in mail leave out the user's own signature links (R217): `links.my_links` = links at the end of
+  5+ of the newest 300 sent emails (live: Calendly, the Orcanos LinkedIn page) + the home page of the domains the user
+  sends from; dropped from conversation, company and person links, also when quoted. `test_links.py`.
+- Review *Draft reply* sent from the check window: own **Move to 0. Handled after sending** box per email (R215).
+- An email moved back to the Inbox in Gmail shows on Review again, even with the 0. Handled label still on it (R216).
+- Topic page: the **Emails** tab is now **Conversations** (its count was conversations, the topic card says emails); the
+  list header shows both, e.g. *3 conversations · 29 emails*. Help + smoke check updated.
+
+## 0.1.85 (2026-12-08)
+- **Data sources** (R214, D102): a library of web links with a name, the user's description and Claude's search
+  description + keywords. `datasources.py` (046 `data_sources`, `data_source_uses`): `save` (one row per address,
+  `url_key`; from a conversation keeps `context` = the email line around the link + `found_subject`), `update`, `delete`,
+  `use` (counted, remembered with the conversation), plain `search` (every word must match; name > descriptions /
+  keywords > address > email line; no words + a conversation = its sources first, then the subject's words, then most
+  used), `describe` (feature `source_describe`, Haiku, structured output, no tools, email line as data, the link is never
+  fetched; `ai_usage` source `source_describe`). `/api/data-sources` GET (`q`, `gid`) / POST, `/keys`, `/{id}` GET / PATCH /
+  DELETE, `/{id}/use`, `/{id}/describe` (`auto` = only under the daily limit). Frontend: `DataSources.jsx` (`SourceMark`
+  ＋ Source / ✓ Source on every `Links.jsx` row, `SaveSource` dialog, `SourcePicker`, `SourceTag` 🔗 Data source in the
+  reply box and the forward note of `Reply.jsx`, text goes in at the cursor or in the starter's empty lines),
+  `screens/Sources.jsx` (`#/sources`, side menu Learning → Data sources). `test_data_sources.py`; smoke checks (reply box
+  search + Add, Data sources screen).
+- **Fix: Formatted showed nothing for Outlook emails.** `mailhtml.clean` removed `<![endif]-->` whole, so the comment Outlook
+  opens with `<!--[if gte mso 9]>` never closed and the rest of the email was dropped. Now only bare `<![if …]>` /
+  `<![endif]>` are removed. `test_mailhtml.py::test_outlook_email_is_not_lost_in_its_comments`.
+
+## 0.1.84 (2026-12-08)
+- **Links found in mail** (R213, D101): `links.py` reads every http(s) link from the saved text (own part from `body_text`,
+  quoted / forwarded from `message_quotes`), credits the first writer, unwraps Outlook safelinks / Proofpoint / Cisco
+  secure-web / google.com/url, drops unsubscribe / tracking / pictures; a link in 3+ emails or a social page = `footer`.
+  `/api/threads/{gid}/links`, `/api/orgs/{oid}/links?days=`, `/api/people/{pid}/links?days=` (default 30, 0 = all time).
+  `Links.jsx`: `ThreadLinks` in the conversation summary (`Brief.jsx`, also when there is no summary),
+  `LinksBox` on the company page (narrow column) and person Overview, 📌 = Key facts & links. No Claude.
+  `test_links.py`; smoke check on the person page.
+
+## 0.1.83 (2026-12-08)
+- Company page (customers, prospects): People tab and *One page* list get **Status** (Active / Not active) and **+ Add
+  note** per person, a Status filter on the tab; `org_detail` returns `active` (`PeopleTable`, `PersonRow` in `Crm.jsx`;
+  `test_cards.py::test_company_page_people_carry_status_and_note`) (R212).
+
+## 0.1.82 (2026-12-08)
+- A *Remind me* task marked **Done** closes its reminder (open → done); Open / Waiting opens it again, Canceled leaves it
+  (`reminders.task_status`, called from `PATCH /api/tasks/{id}`) (R211).
+
+## 0.1.81 (2026-12-08)
+- Versions (*Version 0.6.11.494*, *v2.3.1*, *0.6.11*) and custom field codes (*CS444*) marked grey in summaries, key facts
+  and briefs (`VER` in `Rich.jsx`, `.ver`) (R210).
+- Playbook → **Text marks** (`TextMarks.jsx`): every mark with what it finds and a live example, from `MARKS` in `Rich.jsx`.
+  Smoke check added.
+
+## 0.1.80 — 2026-12-08 — A rule can add mail to a topic
+
+- **R209.** ＋ Rule (`RulePanel` in `Review.jsx`) has *Add to topic*: `assistant.rule_from_card` takes `topic` (a key) →
+  plan step `{do: topic, value: topic id, title}`; `act` adds the conversation to `topic_threads` unless it is already
+  there or was taken out (`excluded=1` stays); `undo` deletes the row it added. 045 rebuilds `assistant_actions` so
+  `kind` may be `topic`. `lib.js` reloads topic labels after assistant calls. `test_card_rule.py`.
+
+## 0.1.79 — 2026-12-08 — Whole dates and all money marked in summaries
+
+- **R208.** `Rich.jsx` `DATE`: weekday, day range (*Jan 19-20, 2027*, *19-20 Jan*), year and time are part of the date
+  label. `ChargeTag.jsx` `AMT`: K / M / million, a period (*/yr*, */month*, *per year*, *one-time*) and a bare *15K one-time*
+  are money. `amounts.py`: `RULE` (amounts in full, dates in full) in every summary prompt (brief, Review summary,
+  customer, person, deal, topic); `full()` writes *19K EUR* as *19,000 EUR* on save (only next to a currency: *30K users*
+  stays) — also on key facts from an analysis; `fix_saved()` once at start over all saved summaries (settings
+  `amounts_fix_v1`, no Claude call). `test_amounts.py`.
+
+## 0.1.78 — 2026-12-08 — Deal tab for prospects
+
+- **R207, D100.** `deals.py` + `org_deals` (044): deal summary of a prospect (stage, structure, terms now, terms history,
+  open points, next step) from the *deal lines* of all its conversations (own + its domain in From / To / Cc), quoted
+  history cut; changed conversations only, like the customer summary. Feature `deal_brief` (Sonnet). `/api/orgs/{oid}/deal`
+  GET / POST, `/api/deals`. `DealBrief.jsx`: **Deal** tab on prospect pages (One page: under the Card), *Deal history for
+  all* on the Prospects list. `test_deals.py`. Filled live for the 11 prospects (11 calls, $0.12).
+
+## 0.1.77 — 2026-12-07 — Topic page checked end to end
+
+- **R206 (R201, R204).** `smoke.mjs`: new topic page block (tabs, Ask the AI save, Key facts box, ＋ Add task,
+  wizard ＋ New prompt, Pick key facts when a result exists); the older Northbeam topic steps click the **People** and
+  **AI wizard** tabs (the page has tabs since 0.1.72). Smoke on a fresh server (port 8063): 506 checks passed; the run
+  stops at the known side panel Tasks step (one open task per conversation, open in CLAUDE.md) and *phone: releases*
+  fails (desktop passes; not looked into).
+- Backend: all tests pass (`test_topic_page.py` 11).
+
+## 0.1.76 — 2026-12-07 — AI drafts don't repeat what they wrote
+- `drafts.SYSTEM`: never restate what the sender wrote (dates, plans, decisions), add nothing not asked for, short
+  instruction = short reply (R205). Seen on a reply to a demo confirmation that repeated the date and her plans.
+
+## 0.1.75 — 2026-12-07 — From an AI analysis to key facts and fields
+
+- **R204, D99.** AI wizard result → readable items. `topic_extract.py`: `suggest` (Claude, feature `topic_facts`, Sonnet,
+  `<analysis>` as data, `<kept>` lines left out, ≤ 12 lines, nothing saved) / `plain` (bullets + table rows, heading and
+  divider rows skipped, no AI) / `questions` (prompt `##` headings → Ask the AI lines).
+  `POST /api/topics/{key}/analyses/{aid}/facts` · `POST /api/topics/{key}/analyses/{aid}/questions`.
+- `Topics.jsx`: `AnalysisActions` (📌 Pick key facts, Use these questions in the Summary), `PickFacts` (tick, edit,
+  Keep N → `addFacts` in `KeyFacts.jsx`), `PinMd` (📌 on every `li` and table row of a result).
+- Ask the AI **fields**: a line of ≤ 4 words with no `?` renders as a label → value table (`.tfields`) at the top of the
+  topic summary; `instructions_block` asks for just the value on such lines.
+- Usage label `topic_facts` (*Key facts from an analysis*), Settings → Claude models entry. `test_topic_page.py` (+5).
+
+## 0.1.74 — 2026-12-07 — Send from Review goes through the one send step
+
+- **R203 (R192, D98).** `approveSend(out)` exported from `Reply.jsx` is now the only `/send/approve` call in the frontend;
+  the Reply box `sendNow` and the Review Send row `sendOne` both use it. `test_safety.py::test_sending_has_exactly_one_path`
+  passes again without changing the test (518 backend tests pass).
+
+## 0.1.73 — 2026-12-07 — Phones and addresses stand out
+
+- R202: `Contact.jsx` (`PHONE`, `ADDRESS` patterns; `Phone`, `Address`, `ContactText`): phone numbers (purple, phone icon,
+  `tel:` link) and street addresses (purple, pin icon, map icon → Google Maps search) in `Rich` (all summaries, key facts,
+  topic page), `Amounts` (Review card gist / text) and the person page Contact box (phones + signature address).
+  Dates (2026-11-19), plain numbers and standards are not taken for phones. Smoke: key fact with an address + phone. Decision D97.
+
+## 0.1.72 — 2026-12-07 — Topic pages like company pages
+
+- **R201, D96.** Topic page (`TopicPage` in `Topics.jsx`) in tabs: Summary · Emails · People · Tasks · AI wizard · Full
+  brief (`useNav('tab')`). Summary = **Ask the AI** (`Instructions`, `topics.instructions`, migration 043) + `TopicSummary`
+  (from `brief_json`, `Rich` marks, `Cites` [n] links, `KeepPin` 📌, `OpenItems`) · narrow column: `KeyFacts topic=`,
+  Facts, open tasks.
+- `topics.TopicBrief`: `for_me`, `answers` (one per instruction line), `key_dates`, `money`, `PersonRole.contact`, all
+  with defaults so old briefs still read. `instructions_block` puts the user's lines in `<instructions>` before `<emails>`.
+  `render` adds For you / Your questions / Key dates / Money.
+- Key facts on a topic: migration 043 rebuilds `key_facts` with `topic_id` (one owner CHECK, cascade on topic delete);
+  `keyfacts.OWNERS`; `/api/key-facts?topic=`.
+- **＋ Add task** on the topic (`TopicTasks`): `POST /api/tasks` + `POST /api/tasks/{id}/topics`.
+- AI wizard: **＋ New prompt (write your own)…** in the prompt list + hint; new default prompt *Contract, lease or renewal*
+  (`wizard.DEFAULT_PROMPTS`, `contract`, Personal; added at the next start).
+- `test_topic_page.py` (6).
+
+## 0.1.71 — 2026-12-07 — Review drafts learn too
+
+- **R200 (R198, D94).** Review *Draft reply* rows: `/drafts/write` gets `mode` = `lastAiMode()` (the Reply box choice,
+  `om-draft-mode`); each row's `request_id` kept in `preview.rids` (and in `edits[id].rid` across Back); `keepFinal`
+  (exported from `Reply.jsx`) posts the approved text (`draft`) in `doRun` and the sent text (`sent`) in `sendOne`.
+- Help: Reply drafts → Review paragraph.
+- Known: `test_safety.py::test_sending_has_exactly_one_path` fails since R192 (0.1.65): `Review.jsx` has a second
+  `send/approve` call (the Send row's own Send now). Needs the user's decision: allow it in the test or route it through
+  `Reply.jsx`.
+
+## 0.1.70 — 2026-12-07 — Rules on words in the email text
+
+- **R199, D95.** Playbook → Sender rules: new **Text contains** rule (words in the subject or the email text), with an
+  optional **Only from** sender. It is for SMS adverts forwarded to email: one sender for every SMS, so only the words
+  tell an advert apart. Order: text + sender > email > domain > subject > text alone. Saved junk has no text, so the
+  Gmail preview is checked instead. Migration 042 rebuilds `sender_rules` (`match_type` 'text', `sender`). A domain
+  typed as a link or an address is cut down to the domain. Export / import: `- text[sender.com]: words -> trash`.
+
+## 0.1.69 — 2026-12-07 — AI drafts improve your text and learn from your comments
+
+- **R198, D94.** Drafts: the prompt no longer says *follow his instruction exactly*; the instruction (or his rough
+  draft) is his intent. `drafts.MODES` **improve** (default) / **polish**, chosen per draft (`mode`, select in `ReplyBox`,
+  `localStorage` `om-draft-mode`). The Playbook page `guide` (*Email writing guide*) goes into every draft in `<guide>`.
+- `drafts.revise` + `POST /api/drafts/revise`: a comment rewrites the current text (with the user's edits), saved as a
+  child row (`parent_id`, `comment`). `drafts.final` + `POST /api/drafts/{id}/final`: the text sent / saved to Gmail
+  drafts (`final_text`, `final_how`), posted by `ReplyBox` after Send now / Save draft.
+- `writing_coach.py`: `waiting` (comments + edits not yet read), `suggest` (Claude structured output, feature `coach`,
+  usage source `coach`; drops a change whose old line is not in the guide), `decide` (accept / edit / reject; add goes
+  under *Learned from your comments*; guide saved through `playbook.save_page`, revisions kept), `maybe_auto` (5 new,
+  under the daily limit, after a final). `/api/writing-guide` GET / PUT, `/suggest`, `/suggestions/{id}`.
+- Migration 041 (`draft_requests` columns, `guide_suggestions`). Playbook tab **Writing guide** (`WritingGuide.jsx`).
+  `playbook.page` / `save_page` (used by `PUT /api/playbook/pages/{key}`, which now refuses an unknown kind).
+- `test_writing_coach.py`; smoke: Improve / Polish switch, Writing guide tab. Live: the user's
+  *Orcanos_Email_Writing_Guide.md* loaded as the guide (version 1).
+
+## 0.1.68 — 2026-12-07 — Key facts: money, dates and regulations stand out
+
+- **R197.** Key facts & links lines go through `Rich` (money `.amt`, dates `.dchip`, names). `Rich.jsx`: new `REG` group
+  (ISO / IEC / EN numbers, 510(k), 21 CFR, MDR / IVDR / MDSAP, PMA, De Novo, CE mark, FDA, HIPAA, GDPR, SOC 2, Part 11,
+  Stage 1 / 2 audit, submission, clearance, certification, notified body) → `.reg` (green), in every summary too; `MONTH`:
+  a full month name alone (not May) and Q1–Q4 (+ year) as a date. Smoke check on the person page.
+
+## 0.1.67 — 2026-12-07 — Review cards show the attachments
+- Review card (open): files of every email in the conversation, newest first, with Open online / ⬇ Download
+  (`CardFiles` in `Review.jsx` → `Attachments.jsx`); `review.recommend` returns `attachments`
+  (`[{message_id, from, ms, files}]`, `files` None = not known yet, read from Gmail when shown). 📎 N on the From line (R196).
+- `test_attachments.py::test_review_card_lists_the_files_of_every_email`; demo PDF on the Kestrel *Renewal signed* email
+  (`fixtures._attach_pdf`); smoke checks 📎 1 and the file link on the open card (phone + desktop).
+
+## 0.1.66 — 2026-12-07 — Key facts & links on people and companies
+
+- **R195, D93.** *Key facts & links* box on the company page (narrow column, both layouts) and the person Overview:
+  one line each, a link has a one-line description that is the link text (`040_key_facts.sql`, `keyfacts.py`,
+  `/api/key-facts` GET / POST / PATCH / DELETE, `KeyFacts.jsx`). Add, edit, move up, copy link, remove with Undo; a link
+  pasted into the text box moves to the link box. 📌 (`KeepPin`) on Customer summary *Key facts* and What to know *Things
+  to know* keeps the line (`from_text`: `keyfacts.split` takes the first link out). Lines go into `<cards>` for Write the
+  draft and My assistant (`cards._facts`). People merge keeps them. `test_key_facts.py`, smoke check on the person page.
+
+## 0.1.65 — 2026-12-07 — Review: Reply all, add people, send instead of a draft
+
+- **R194.** Document: release 0.1.65 (R192); D92 (People grid note = the person's About); CLAUDE.md code map row for the
+  People grid; memory.
+- **R192.** Review → Draft reply: Reply / Reply all, ＋ Add people (Add To / Add Cc), and *Send and move to Handled* instead of a Gmail draft. Send rows stay out of the batch: each gets its own **Send now** in the check box (D70), then moves to 0. Handled (`moveAfterSend`, shared with the Reply box). Smoke check added.
+
+## 0.1.64 — 2026-12-06 — Hints stay: a small ⓘ next to the title
+
+- **R191.** `Hint` in `App.jsx` is no longer a dismissible banner: a ⓘ button (`.hint-i`) that opens a white card
+  (`.hint-card`, `role="tooltip"`) on hover / focus, and stays open on click / tap until a click outside or Esc. No
+  `om-hint-*` keys any more; Help's *Show all hints again* removed. Page hints moved inside the `<h1>` (Home, Review,
+  Activity, Release notes, Settings, Search, Playbook, Topics, Customers / Prospects, People, People dashboard, person,
+  company, Knowledge, My assistant, Claude usage, conversation); several hints on one page merged into one card
+  (`.hp` paragraphs). Section hints (Insights tabs, Tasks, Coming up, Playbook tabs, Claude models) stay as an icon
+  beside their section. Smoke: icon on Review, card on hover (desktop) and tap, Claude models card on hover.
+
+## 0.1.63 — 2026-12-06 — People: status and notes from the list
+
+- **R189.** People: **Status** (Active / Not active) changed from the grid and the person page (039 `people.active`,
+  `PATCH /api/people/{id}` `active`), Status filter (`/api/people?status=active|inactive`), *+ Add note* / *Edit note* on
+  each grid row (writes the person's About `notes`). Test in `test_cards.py`; smoke checks the grid status, filter and note button (R190).
+
+## 0.1.62 — 2026-12-06 — A person's page in tabs, details from their signature
+
+- **R188, D91.** `signatures.py` (038 `person_signatures`, `people.phone_src` / `role_src`): plain signature reader over
+  the newest 20 emails a person wrote in kept conversations; quoted history cut, block found after a sign-off / `--` /
+  their full name; title, company, phones (mobile / office, no fax, no zip / date), other emails (no inline-picture ids,
+  no own-domain addresses), website (no tracking / calendar links), address, LinkedIn. Fills phone / role when empty or
+  from a signature before; typed (`'user'`) never replaced. Only external people you have written to (To / Cc of sent
+  mail). After every scan (`syncjob.py`) and on opening a person. Dry run on the live DB (read-only): 138 of 296 people
+  get something, 92 a role, 102 a phone.
+- `person_brief.py` (`person_briefs`): Claude "what to know" (who, for me, things to know, open items, recent, topics)
+  from a year of conversations + the signature; like the customer summary (D86): first one on open under the daily
+  limit, then only changed conversations. Feature `person_brief` (Sonnet), usage source *Person summaries*.
+  `/api/people/{pid}/brief` GET / POST.
+- Person page (`People.jsx`): tabs Overview (Contact card + What to know + Card + With you), Card, Web profile,
+  Conversations, Activity, Edit. Tab kept in the URL state (`useNav('tab')`).
+- Tests: `test_signatures.py` (6). Smoke: person opens on the contact card, six tabs, edits on Edit, Write profile on Web profile.
+
+## 0.1.61 — 2026-12-06 — Company page: real tabs and a People table
+
+- **Company page tabs (R186):** `.tabbar` (underline, count in a `.n` badge) instead of pills.
+- **People tab = a table (R186):** `PeopleTable` in `Crm.jsx`: Name (+ VIP), Role, Email, Type, Emails, Last contact,
+  Mark / Unmark VIP; click a heading to sort (empty values last), find box over name / role / email / type, *N of M with a
+  role*; sort and find kept by Back (`useNav` `psort`, `pq`). One page keeps the short list. Frontend only (data already in
+  `/api/orgs/{id}`). Phone / LinkedIn columns not added yet (need the backend). Help + smoke check.
+
+## 0.1.60 — 2026-12-06 — Prospects: hint and Help
+
+- `Hint id="prospects"` on `#/prospects` (above the shared `orgs` hint). D90. Smoke check for the Prospects menu (R184) (R185).
+
+## 0.1.59 — 2026-12-06 — Prospects in the side menu
+
+- Side menu Relationships → **Prospects** (`#/prospects`): `Orgs` with `start="prospect"` (title *Prospects*), keyed apart from Customers so the filter resets; breadcrumb name in `nav.jsx` (R184).
+
+## 0.1.58 — 2026-12-06 — Summary marks: checked every release
+
+- **Smoke test (R182):** a written conversation summary (the brief request answered by the test, no Claude) shows
+  *Nov 2026* as `.dchip`, *$21,690* as `.amt`, *Amita* as `.who`; ✕ strikes out an open item, kept after reload, ↺ brings it back.
+- **D89:** where the highlighted names come from and why strike-outs are per browser (R176).
+- Help → Conversation summary: the marks and ✕ / ↺ on open items (written with R176).
+## 0.1.57 — 2026-12-06 — Smaller quick buttons, symbols fixed, company page tabs
+
+- **Review: smaller ✓ Handled / 🗑 Trash (R181):** `.rv-quick` 28 px high, 12 px text (was 40 / 13).
+- **Fixed: broken symbols on Review (R181):** `Review.jsx` and `actionJobs.js` had been rewritten through Windows
+  PowerShell `Get-Content` / `Set-Content`, which read UTF-8 as ANSI: every ▾ ＋ → · showed as `â–¾`-style text. Bytes
+  restored exactly (49 characters). New `test_encoding.py` fails on such text or a UTF-8 BOM in `frontend/src`,
+  `backend/app`, `user-manual`.
+- **Company page: One page or Tabs (R180):** a switch at the top right of a company's page; Tabs = Summary, Emails,
+  Tasks, People (with counts); the choice is kept per browser (`localStorage` `om-org-layout`), the tab by Back. Help + smoke check.
+
+## 0.1.56 — 2026-12-06 — Topic chips: hint
+
+- **Review topic chips (R179):** hint `review-topics` (shown when the cards have 2+ topics): click hides / shows, Hide all
+  then one = only that topic. Smoke check: a chip click hides and survives a reload, *Show all* brings the cards back.
+  Requirement renumbered R177 → R179 (R177 was also used for Help → Review in 0.1.54).
+
+## 0.1.55 — 2026-12-06 — Topic chips on Review, clearer summaries, customer tag on tasks
+
+- **Smoke test (R178):** checks the customer tag (R168) in Search and that it opens the customer page with its summary;
+  the task-note step clicks *Add note* or *Edit note* (a task made from a Review card starts with a note: the step had
+  failed in every run since 0.1.42).
+- **Tasks: clickable customer tag:** the task's company shows as a 🏢 tag next to its topics (click = the company page),
+  instead of plain text; not shown twice when the email's customer tag is the same company.
+- **Review: show / hide topics (R179, logged as R177 at release):** a *Topics* row of small chips (topic colors, card count, most first, 6 then
+  *+N more*). Click a chip to hide its cards, again to show them; *No topic*, *Show all*, *Hide all*. Remembered on this device.
+- **Summaries mark dates, money and names; open items can be struck out (R176):** conversation and customer summaries
+  show dates as a date label (`.dchip`), money as on Review cards (`.amt`), people's names highlighted (`.who`; names
+  from new `names` in `/api/threads/{gid}/brief` and `/api/orgs/{id}/brief` + owners of open items + People / Timeline).
+  Each open item has ✕ → line struck out, ↺ brings it back (`localStorage` `om-done-org-<id>` / `om-done-thread-<gid>`).
+  `frontend/src/Rich.jsx` (`Rich`, `OpenItems`).
+
+## 0.1.54 — 2026-12-06 — Help: what Review shows
+
+- **Help → Review (R177):** every card is still in the Inbox (`review.eligible`: an incoming email in the dates, label
+  `INBOX`, not *0. Handled* / Trash / Spam); labels are per email, so new mail in a handled conversation brings the card
+  back; *Already Replied* cards are unmoved mail; *N in Inbox* = `older_inbox + 1`, shown when more than one. Docs only.
+
+## 0.1.53 — 2026-12-06 — Sales hints, phone fix
+
+- **Sales hints (R175):** `<Hint id="review-sales">` on Review (only when a card has *💼 Sales?*) and
+  `<Hint id="topic-sales">` on the Sales topic page (`Topics.jsx`, by name): it fills itself, Take out is final.
+- **Phone: Review cards no longer scroll sideways** (found while releasing 0.1.50): with ✓ Handled / 🗑 Trash (R163) the action
+  menu + ▾ stuck out 33 px; `.rv-act` wraps and the menu may shrink under 640 px (`styles.css`).
+
+## 0.1.52 — 2026-12-06 — To me or Cc on every email
+
+- **To me / Cc (R173, D88):** a tag on every listed conversation (inside `TopicTags`, `RoleTag.jsx`, map `/api/thread-roles`)
+  and on each email in a conversation (`my_role`): *To me*, *Cc* or *Group* (neither: list address / Bcc). Review and Home:
+  a question or follow-up where you are only in Cc / a group is one priority lower unless VIP; same priority sorts To first.
+  `recipients.py` (my addresses = mailbox + `MY_EMAILS` + every address I sent from), `test_api.py` (4).
+
+## 0.1.51 — 2026-12-06 — Hints on saving Claude cost
+
+- **Hints on Claude cost (R172):** `<Hint>` on Claude usage (`usage-save`: Daily limit, cheaper models, what is never
+  summarized), Settings → Claude models (`models`: Haiku / Sonnet / Opus), Review (`review-cost`: plain summary for
+  newsletters, invites, junk, Trash / Handled cards). `UsageTile` shows *Daily limit reached* (`/api/usage/tile`
+  `daily_limit`).
+
+## 0.1.50 — 2026-12-06 — Customer summaries, Sales topic, cheaper Claude, quick Handled / Trash
+
+- **Topics on tasks (R170):** every task shows its topics: the email's topics (and customer), or for a task with no email
+  the topics kept on the task (migration 037 `task_topics`). **＋ Topic** opens *Add to topic*: with an email it files the
+  conversation (as on the email); without one, `POST /api/tasks/{id}/topics` keeps it on the task (`key`, or a new
+  `title` + category / icon / words; `remove`). A topic's page lists its **Tasks** (`_topic_tasks`: on the task or on a
+  conversation in the topic). `test_task_topics.py`.
+- **Topic labels on the right, on every list (R170):** as on Review cards: Tasks (with a dashed **＋** before the date), Home
+  (tasks, reminders, important emails), Coming up, Insights (header row), Search, company History, person Conversations
+  (`.with-tags` / `.wt-side` in `styles.css`).
+- **Cheaper Claude models by default, with hints (R169, D87):** Review card summaries start on **Haiku 5.5**, the
+  Conversation brief on **Sonnet 5.5** (Topic briefs stay Opus). Settings → Claude models: a note per model (what it is
+  good at, price) and per feature (what it does, how often, which model fits: `models.HINTS`), *(recommended)* in each
+  menu, *Recommended: …* when another model is picked. Only users who never picked a model move. `test_models.py`, smoke.
+- **Customer tag + customer summary (R168, D86):** 🏢 *Customer* tag on every conversation list (Review title row, Home,
+  Insights, Search, Tasks, company History), click → the customer's page. Found by the conversation's company, a customer
+  address in To / Cc, or the customer's name in the subject (`customers.py`, `/api/thread-customers`, `CustomerTag.jsx`).
+  **Customer summary** written by Claude from the customer's conversations of the last year (their conversation briefs
+  when there are some): on the customer page and under the conversation summary on Review cards; only changed
+  conversations are read again (migration 036 `org_briefs`, `/api/orgs/{id}/brief`, `CustomerBrief.jsx`,
+  `test_customers.py`). New Claude model choice *Customer summary* (Sonnet).
+- **Claude costs less (R167, D85):** Review card summaries skip junk, newsletters / notices, meeting invites
+  (`summaries.low_value`) and cards set to Trash / Handled; the conversation summary writes itself on open only for 3+
+  emails that are not automatic mail, otherwise **Summarize with Claude** (`click` on `POST /api/threads/{gid}/brief`,
+  `auto` / `can_ask` / `why_not` on GET); a *Thanks!* / *OK* reply no longer rewrites it; briefs shorter (fewer bullets,
+  facts, timeline) and long emails cut at 6,000 characters. **Daily limit** (default $1, Claude usage → *Daily limit*,
+  `/api/usage/daily-limit`, `ai_usage.auto_ok`): at the limit card summaries, briefs on open and My assistant stop until
+  tomorrow; clicks still run. Tests in `test_summaries.py`, `test_brief.py`, `test_ai_usage.py`.
+- **3-month line on Review cards (R166):** `YearLine.jsx` after *N days ago*: today on the right, a dot where the email is,
+  coloured by age; older than 3 months = hollow ring on the left.
+- **Sales finder (R165, D84):** `sales.py` + migration 035 `sales_marks`. After every scan and when Review opens, conversations
+  about selling to new customers (prospect / lead, pricing or a quote you sent, a demo you offered, a demo / price they asked
+  for, the card summary) are linked to the *Sales* topic; less clear ones show **💼 Sales? Add** / ✕ on the Review card
+  (`SalesAsk`, `POST /api/sales/{gid}`). Existing customers are only suggested. Not sales / Take out is never undone.
+
+- **Quick Handled / Trash on Review cards (R163):** ✓ Handled and 🗑 Trash next to the action menu move the conversation
+  at once (one-item batch: `/actions/preview` → `runActions`, `quickAction` in `actionJobs.js`), no tick / approve step.
+  Hidden while it runs; the Done toast has Undo (D78). Grey when live Gmail changes are off.
+
+## 0.1.49 — 2026-12-06 — Payment amounts and cards found, attachments open online
+
+- **Payment emails with a stub text part (R161, D82):** Stripe-style invoices (Supabase) send a text/plain part holding
+  only the subject; the parser always took plain, so the saved text was the subject and no 💳 charge was found (1,808
+  saved emails). `gmail/parse.py` `_stub`: the HTML text wins when the plain part is only the subject, or under 300
+  characters and the HTML text is over 3× longer. Migration 033: a saved text shorter than Gmail's preview is replaced by
+  the preview (search index too). 034 `reread_threads`: kept conversations of the last 60 days with such an email are
+  read again from Gmail (read-only) by `sync.apply_rules` at the next update, and their charge found again (card).
+  `charges.RULES` 3 (last 60 days read again once). `test_stub_body.py`.
+- **Amounts highlighted (R161):** money in the Review card gist and summary is bold on light blue (`Amounts` in
+  `ChargeTag.jsx`, `.amt` in `styles.css`).
+
+- **Open attachments online (R160):** each file under an email has **Open** (its name, new tab) and **⬇ Download**.
+  PDF / pictures open as they are; Word (.docx), Excel (.xlsx), PowerPoint (.pptx), CSV, HTML, an attached email
+  (.eml), calendar invites and other text open as a read-only page built on the server (`attachments.kind` /
+  `preview` / `page`, stdlib only: zipfile + XML, `mailhtml.clean` for HTML). Page served with a CSP `sandbox` (no
+  scripts, `default-src 'none'`), so no file runs as the app. Anything else gets a *can't show* page with Download.
+  `GET /api/messages/{id}/attachments/{part}/view`; `Attachments.jsx`, `styles.css`; `test_attachments.py`.
+
+## 0.1.48 — 2026-12-06 — Take a conversation out of a topic
+
+- **Remove in Add to topic (R158):** a topic the conversation is already in shows **Remove** next to *Added ✓*
+  (Review cards, conversation page, Coming up). Same call as *Take out* (`POST /api/topics/{key}/threads` with
+  `remove: true` → `excluded=1`), so the topic's words don't bring it back; **Add** puts it back. `AddToTopic` in
+  `Topics.jsx`; `test_thread_topics.py` (labels map), smoke step on the conversation page.
+
+## 0.1.47 — 2026-12-06 — Today's mail stands out
+
+- **Today highlighted (R157):** on Review cards and Home *Important emails*, the *today* label (newest Inbox email arrived today, Eastern Time) is bold on a yellow background; *yesterday* / *N days ago* stay plain. `.agoToday` in `styles.css`, used in `Review.jsx` and `Home.jsx`; smoke check in `smoke.mjs`.
+
+## 0.1.46 — 2026-12-06 — Attachments, task to Handled, replies keep the conversation
+
+- **Tasks: last email date (R155):** a task on a conversation shows *Last email Dec 2 (4 days ago)* after the subject (hover = time). `/api/tasks` returns `thread_last_ms` (`threads.latest_ms`); `Tasks.jsx`; `test_api.py::test_thread_side_panel_tasks`.
+- **Tasks: Move to Handled when done (R154):** a task on a conversation has a *Move to Handled when done* box (Tasks screen, conversation side panel). Tick it, and marking the task Done (Tasks, side panel or Home) moves the conversation's Inbox mail to 0. Handled, through the normal preview → confirm → guard path in the background (Done message with Undo; a problem opens the action window). Needs *Allow live Gmail changes*. `tasks.move_handled` (migration 032), `taskDone.js`; `test_task_move_handled.py`.
+
+- **Review: Select for Handled for done tasks (R153):** a bar above the cards counts the conversations whose task is Done (none open); *Select for Handled* sets them to *Move to 0. Handled* and ticks them, ready for Review actions and approval. Nothing changes in Gmail before that (`pickDone` in `Review.jsx`).
+
+- **Task counts:** each filter on the Tasks screen shows how many tasks it holds (Open 12, Due today 2, Overdue 3, Waiting on others 4, Done 30). Counted in the browser from the same list, same rules as the filter (`Tasks.jsx`).
+
+- **Attachments under each email (R152):** the conversation lists the files attached to every email (📎 N on a folded one). A click reads the file from Gmail and opens it in a new tab (PDF, pictures, plain text) or downloads it (anything else, so an HTML / SVG file never runs as the app; `nosniff`, `no-store`). Nothing is stored but the list: saved at scan time in `messages.attachments` (migration 031); email scanned earlier reads its list from Gmail once, when it comes on screen. Pictures placed inside the email are not listed, as in Gmail. `attachments.py`, `GET /api/messages/{id}/attachments` and `…/attachments/{part}`, `Attachments.jsx`, `test_attachments.py`.
+
+- **Links in the conversation summary open:** every web address in the summary (Status, For you, Key facts, Timeline, earlier emails…) is a link that opens in a new tab. Display only, so summaries already saved get links too; nothing is re-read or sent to Claude again (`Linked.jsx`, used by `Brief.jsx`).
+- **Scan feedback at the top right:** *Scan now* and *Scan earlier mail* open a panel at the top right right away: what it is doing, a progress bar (or a moving bar while the total is unknown), new / failed counts, and when Google slows it down. When it ends: *Scan done* + what changed (or *Scan stopped* + the error), gone after 10 s or on ✕. Automatic 15-minute updates keep only the small top-bar line (`SyncBar` in `App.jsx`, `.scanpanel` in `styles.css`).
+
+- **Review card: no tag twice:** a kind of work with the same name as a topic on the card (e.g. *Kids School*) showed as two identical tags. The kind-of-work tag is now left out when a topic of that name is shown (`WorkTypeTag` in `Review.jsx`).
+- **Send no longer waits behind the scan:** Send took over a minute to open because the user's clicks shared the scan's Gmail connection and its "too fast" pauses (30 s up to 15 min). Clicks (Send preview / approve, action preview / execute, Undo, Formatted) now use their own connection, `S.quick` (`LiveGmail(quick=True)`, via `_click()` in `main.py`): no pacing, one short retry, then `GmailBusy` → 503 *Gmail is busy right now… Try again in a minute.* The scan keeps its patient connection. While Send… reads Gmail, the button reads *Getting it ready…* (`asking` in `Reply.jsx`). `test_quick_gmail.py`.
+
+- **Reply, Reply all and Forward keep the conversation (R151):** a reply ends with the email it answers quoted as Gmail does (*On … wrote:* and `> ` lines), with the earlier emails nested under it when that email had none; a forward adds the earlier emails when the forwarded one has none. Gmail drafts too, and a draft edited in Review keeps the quote. The send preview scrolls.
+
+- **Claude models per feature (D81):** Settings → *Claude models*. Summaries, My assistant, company types and drafts now use Sonnet 5.5 (half the price); briefs stay on Opus. *All back to Opus* reverts. My assistant no longer caches its prompt (it cost more than it saved). `models.py`, `/api/settings/models`, `test_models.py`.
+
+## 0.1.45 — 2026-12-03 — Review leaves out mail already moved
+
+- **Review leaves out mail already moved to Trash / Handled** (R148): `review.eligible` also skips Trash and Spam;
+  opening Review starts a quick update from Gmail (`POST /api/sync {quiet}`, trigger `review`, skipped if one ran < 2 min
+  ago) and after every update Review drops the cards that are gone (`om-synced`), without adding new ones or losing ticks.
+- Help: Claude usage *Period* lists **Today** (the range shipped in 0.1.43, R149).
+
+## 0.1.44 — 2026-12-02 — Star types, as in Gmail
+
+- **Star types, as in Gmail** (R147, D80): clicking a star (or the empty ☆) opens a menu of 11 star types and *Remove
+  star*. The type goes to Gmail with STARRED (`star_type` on the `star` action, other types taken off); if Gmail
+  refuses the type label, Gmail gets a plain star and the app keeps the type (migration 030 `star_choices`,
+  `analysis.star_map`), noted in Activity. Undo puts the earlier type back. Picker in `Star.jsx` (`STAR_CHOICES`,
+  `setStarType`), ☆ also on Topics conversations, `test_star_toggle.py`, smoke check, Help.
+- The **Starred** tag is gone from Review / Insights / conversation / Topics labels: the star icon next to the subject
+  shows it (`Labels` in `Insights.jsx`, Review card).
+- Smoke test: the *Task ✓* checks follow the R141 label (*Task · Open*).
+
+## 0.1.43 — 2026-12-02 — Star and unstar, Undo, rules from a card, topic icons, see who wrote
+
+- **See who wrote** (R145): Review cards show *From: **name** <address>* (`Review.jsx`); every open email in a conversation
+  has a *From* line with name and address (`Thread.jsx`); company History shows the newest email's sender per conversation
+  (`last_from` on `/api/orgs/{id}`, *You* for your own; `Crm.jsx`). `test_api.py`, Help.
+- **New mail no longer missed on an open screen:** an automatic update that started and ended between two status
+  checks (30 s apart) never showed *New mail arrived · Show*, so Review kept the list from when it was opened. A newer
+  update time now counts as a finished update (`SyncBar` in `App.jsx`).
+- **Star / unstar, as in Gmail** (R144, D79): click a star to remove it; an empty ☆ on the conversation, Review and
+  Insights cards, Search and Home's important emails stars it (the newest email, as Gmail). Changes at once, back if
+  Gmail refuses. Runs through the approved-action path (`star` / `unstar` in `actions.py` → `guard.modify`, STARRED), so
+  it needs Allow Gmail changes + ALLOW; shown in Activity with Undo. Migration 029 rebuilds `action_items` for the two new
+  kinds (draft links kept). `Star.jsx` (`toggle`, `toggleStar`), `test_star_toggle.py`, smoke check, Help.
+- **Topic icons** (R143): Add to topic → New topic (and Topics → New topic) has an **Icon** row: icons suggested from
+  the name (the best one is pre-picked), *More icons…* with a search box, or *No icon*. Click the icon on the topic page to
+  change it. The icon shows on topic labels on every list, the Topics list and the conversation's Topics. Migration 028.
+  New topics from Add to topic start with **No category** (was Business opportunity).
+  Existing topics: Topics has **Add suggested icons (N)** (the best icon for each name with none), and every topic on
+  the list has its icon to click and change.
+- **Undo an approved action** (R142, D78): the *Done* message after *Approve and run* has **Undo** (the whole batch), and
+  every row in **Activity** has **Undo**. Puts back only what the action changed and only where it still stands: Inbox /
+  *0. Handled* labels, out of Trash, a saved draft deleted (while still a draft), a Follow up task canceled. A sent email
+  cannot be undone. Same permissions as the action (ALLOW switch / Allow drafts), through `guard.py` (`untrash`,
+  `delete_draft`); migration 027 (`undone_at`, `undo_detail`); `actions.undo`, `POST /api/actions/undo`; `test_action_undo.py`.
+- Review cards: topic labels (and the kind of work) moved to the **right side**, next to the action; **＋** after them
+  opens *Add to topic* (existing or new topic), and the labels update at once (`AddTopicButton` in `Review.jsx`).
+- Review and Insights cards: the **task label** shows its status (*Task · Open* / *Task ✓ Done*); click it to toggle
+  Open ↔ Done. The click does not expand the card (`TaskTag.jsx`) (R141).
+- Review: **＋ Rule** on an open card (R140): From (this address / anyone @ domain / any sender) + Subject contains,
+  taken from the email, → priority, suggested action, Assign to, Make a task. Saved as a plain rule in My assistant
+  (`assistant.rule_from_card`, conditions `emails` + `subject`, `POST /api/assistant/rule`), run at once; the cards refresh.
+  `RulePanel` in `Review.jsx`, `test_card_rule.py`, smoke check, Help.
+- Search: **Order by** *Best match* / *Newest first*, kept per browser (`sort=date` on `/api/search`; Smart / By meaning
+  put the best 60 matches in date order, Exact takes the newest with every word) (R139).
+- Email text: the `*bold*` marks Gmail puts in the text part are shown as **bold**, without the stars (conversation + Review cards, `PlainText` in `EmailBody.jsx`).
+- Claude usage: **Today** range next to 7 / 30 / 90 days / All time (chart, features and calls for today only).
+
+## 0.1.42 — 2026-12-01 — Review remembers your pick, approve in the background, Already Replied, task details
+
+- **Approve and run in the background** (R137, D76): the check box closes at once, the cards leave the list, ticks and open cards
+  stay. A toast says Running / Done; a problem opens a window on any screen, with each row and why. Batches run one at a time,
+  never retried; a failed draft keeps its text. `actionJobs.js`, `ActionJobs.jsx`, smoke checks, Help.
+
+- **Review remembers the action you pick** (R136): changing a card's action (e.g. to Trash) is saved at once and survives a refresh,
+  until it runs or a newer email arrives. Saved in the app only; Gmail still changes only after *Approve and run*. A failed save is
+  shown. `review_choices` (026), `/api/review/choice`, `test_review_choice.py`, smoke check, Help.
+
+- **Task details** (R135): **Details** (or a click on the title) opens a task: name, Assign to (team names suggested), next step,
+  waiting on, note, when and where it was made, links to the email and company. The closed card shows *Assigned to*. A failed
+  save is shown. `TaskDetails.jsx`, smoke checks, Help.
+
+- **Task notes** (R134): *+ Add note* / *Edit note* on every task, in Tasks and in the conversation side panel. Saved in the app
+  only (`tasks.notes`, already in 001). `TaskNote.jsx`, test, smoke check, Help.
+
+- **Already Replied** (R133, D75): a Review card you answered (Gmail app, phone or here) has a green *Already Replied* label and
+  suggests Move to Handled, also when your reply asks something back, a sent draft was still linked, or a junk mark was set.
+  Forwards don't count; newer mail still in the Inbox clears it. `review.my_reply`, `test_already_replied.py`, smoke, Help.
+
+- **Topic labels on every email list** (R132): Review, Home, Insights, Tasks, Search, the person page and company History show a
+  conversation's topics as colored labels, at once when a topic is added or removed (one map, `/api/thread-topics`,
+  `TopicTags` in `TopicTag.jsx`, reloaded on `om-topics` from `lib.js`). Coming up keeps its own. Test, smoke checks, Help.
+
+## 0.1.41 — 2026-11-30 — Forward an email, formatted email fixes
+
+- **Formatted email, fixes to 0.1.40** (R131, D72): a forward made in Gmail in another language (e.g. Hebrew) was folded under
+  *Earlier emails*; an email sized by the window height (`100vh`) grew without end; a plain-text Hebrew email reads right to left.
+  Hint on the conversation, Help (Safety, limits); smoke checks for Review *Show email* and for Gmail not answering.
+
+- **Forward an email** (R130, D74): **Forward** on every email of a conversation, in the reply box and on the Review card. Pick the
+  email, To / Cc, an optional note; *Send…* shows the whole text and every attachment (untick = left out), *Send now* sends that
+  once. Same permission, token and single send path as a reply. A file that can't be read or changed = not sent; over 18 MB =
+  refused. `forwarding.py`, `sending.py`, `test_forward.py`, smoke checks, Help. Not tried live.
+
+## 0.1.40 — 2026-11-30 — Send replies from the app, Move to Handled, email groups, formatted email
+
+- **Formatted email** (R128, D72): *Text / Formatted* on a conversation and on *Show email* in Review. Formatted reads the email
+  from Gmail on demand (nothing stored), cleans it to an allow-list and shows it in a frame without scripts: links, tables, embedded
+  pictures. Web images only after *Show images*. `mailhtml.py`, `/api/messages/{id}/formatted`, `EmailBody.jsx`,
+  `test_mailhtml.py`, smoke checks, Help.
+
+- **Review: Order by** (R127): *Priority* (default, the order it always had), *Newest* or *Oldest*, by the date on the card. The
+  last choice is remembered per browser (`om-review-sort`). `Review.jsx`, smoke checks, Help.
+
+- **Review cards show their topics** (R126): the topics a conversation was added to (Add to topic, Handle → Topic) are colored
+  labels under the card title, click to open. Before, a saved topic was visible only on the conversation. `handling.topics_for`,
+  `TopicTag` in `Review.jsx`, `test_handling.py`, smoke check, Help.
+
+- **Email groups** (R125): *Save as group* under To / Cc saves the list with a name (`email_groups` 025, `groups.py`,
+  `/api/email-groups`). Type the name in To or Cc and pick it: its addresses are filled in, nobody twice. *Groups* = edit,
+  add, delete. The app always sends to the addresses it shows, never to a group. `test_email_groups.py`, smoke checks, Help.
+
+- **Reply: To can be changed** (R124): *Change To / Cc* shows the sender as a chip that can be removed or replaced. Send, draft and
+  *Write with AI* use that list (`to` in `reply_payload`, `sending.prepare`, `drafts.write`); empty To is refused, and the Send
+  box says when the sender is left out.
+
+- **Add to topic: Create works in the background** (R123): the dialog closes at once; the topic is saved without Claude
+  (`add_if_exists`, `use_ai: false`), then `/api/topics/brief` writes the brief by topic id, never undoing a rename, edit or
+  delete made meanwhile. A failure stays as a message (also after a reload); click = the dialog as filled. `topicJobs.js`,
+  `TopicJobs.jsx`, `test_topic_background.py`, smoke checks, Help.
+
+- **Pearl scrollbar** (R122, D71): on a computer the page's scrollbar is a string that bends around a pearl, which shows the
+  percent. Red knots = P1 on Review, Home, Tasks (open) and Insights: hover for the name, click to go there. Phones keep
+  their own bar. Side menu, dialogs and lists: rounded lavender bar, shown only with the mouse (or keyboard focus) in the area.
+  `pearl.js`, `pearl.css`, smoke checks; for other apps: `design/PEARL_SCROLLER.md`.
+
+- **Own topic categories** (R121): *+ New category…* in every topic category list (Add to topic, New topic, topic page). The
+  lists offer every category a topic uses; same name in other capitals picks the existing one. `CatSelect` in `Topics.jsx`.
+
+- **Send: Move to Handled** (R120): tick box in the *Send this email?* box; the last choice is kept per browser (off the first time). After Gmail confirms the send, the
+  Inbox emails of the conversation go to `0. Handled` through the usual preview / token / guard (`moveToHandled` in
+  `Reply.jsx`). Only emails that were there when the box opened; a newer one stops the move. Review: the card leaves the list. A
+  lost answer says *did not finish*; the two previews run one after the other (shared connection). D73, smoke checks, Help.
+
+- **Reply from the Review card** (R119): **Reply** on an open card opens the same reply box as the conversation page: type it or
+  *Write with AI* (instruction optional, *Undo AI text*), then *Send…* or *Save as Gmail draft*, each shown before anything
+  happens. Text is kept when the card closes. On the conversation the box moved above the emails; *Add To / Cc* is folded.
+  Shared `screens/Reply.jsx`; smoke checks, Help.
+
+- **Send a reply from the app** (R116, D70; replaces "never send"): Settings → *Allow sending* once (`gmail.send`, own
+  token, off by default); on a conversation *Send…* shows From, To, Cc, subject and the exact text, *Send now* sends that
+  one email, once. `sending.py`, `outbox` (024), `/api/send/preview`, `/api/send/approve`, `test_sending.py`; listed in
+  Activity. Help and Settings no longer say the app never sends. Not tried live.
+
+## 0.1.39 — 2026-11-30 — Gmail stars in the places that were missing
+
+- **Star icons** (0.1.18, R81) on Customers (`last_gid`), Activity (`gmail_thread_id`) and Insights split-topic cards (`ids`).
+  0.1.18 said "everywhere"; these lists carried no conversation id. Still none: [1] source links, sent emails in Activity.
+- **Failed load, fixed**: `loadStars` gave up until the next scan; it now tries again every 5 s (not when signed out).
+- Tests: `test_stars_api_and_lists_carry_the_conversation`, `test_split_threads_cards_name_their_conversations`; smoke: Customers,
+  Activity, the real `/api/stars`, retry after a failed load.
+- Help → Insights → Gmail stars.
+
+## 0.1.38 — 2026-11-30 — Home, easier Review and conversations, company logos kept
+
+- **Company name, logo and website** (0.1.18, D56): Help says when a site is read and why a letter can show; smoke check
+  (letter, name, domain, typed website kept, bad address refused).
+
+- **Side menu: group titles stand out** (R115): bigger, bold, purple, with a line between groups.
 
 - **My assistant: Trash instructions also read automatic mail** (R114, D69): an SMS-service advert was never seen by the
   assistant. Claude-read instructions that say Trash now see automatic Inbox mail and can only suggest Trash there.

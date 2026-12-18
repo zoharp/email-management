@@ -5,23 +5,25 @@ from Settings > Allow drafts). It is used for drafts.create / drafts.update / dr
 LABELS + TRASH (D37): a third, separate token with scope gmail.modify (backend/secrets/token_modify.json, from
 Settings > Allow Gmail changes), used for messages.batchModify and messages.trash only, and only through gmail/guard.py
 (approved batch + ALLOW switch). Never messages.delete.
-SEND (D69): a fourth, separate token with scope gmail.send (backend/secrets/token_send.json, from Settings > Allow
+SEND (D70): a fourth, separate token with scope gmail.send (backend/secrets/token_send.json, from Settings > Allow
 sending), used for one call only (users.messages, send), one approved email at a time through gmail/guard.py.
 Calls (see ~/.claude/skills/gmail-api/): users.getProfile, users.labels.list, users.messages.list, users.threads.get,
-users.history.list; drafts: users.drafts.list, users.drafts.create, users.drafts.update;
+users.history.list, users.messages.get, users.messages.attachments.get (formatted view, on click); drafts: users.drafts.list, users.drafts.create, users.drafts.update;
 changes: users.messages.batchModify, users.messages.trash.
 """
 import base64
 from email.message import EmailMessage
 import datetime as dt
+import json
 import random
 import re
+import secrets
 import time
 from pathlib import Path
 
 import httpx
 
-from .base import NotSent, WritesNotAllowed
+from .base import GmailBusy, NotSent, WritesNotAllowed
 
 READONLY_SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
@@ -29,6 +31,7 @@ MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
 SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send"
 IDENTITY_SCOPES = {"openid", "email", "https://www.googleapis.com/auth/userinfo.email"}   # from in-app Connect Gmail
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
+UPLOAD = "https://gmail.googleapis.com/upload/gmail/v1/users/me"    # same call, for emails with attachments
 SECRETS = Path(__file__).resolve().parents[2] / "secrets"
 
 
@@ -69,8 +72,11 @@ class LiveGmailReadOnly:
     START_RATE, MIN_RATE, MAX_RATE = 40.0, 5.0, 120.0
     COST = {"/profile": 1, "/labels": 1, "/messages": 5, "/history": 2}   # threads.get = 10
 
-    def __init__(self, creds, max_retries=10, notify=print):
+    def __init__(self, creds, max_retries=10, notify=print, quick=False):
         self.creds = creds
+        # quick = the user's clicks (Send, previews, Move to Handled, Undo): own connection, no pacing, never waits
+        # behind the scan's long "too fast" pauses. One short retry, then GmailBusy so the screen can say so.
+        self.quick = quick
         self.http = httpx.Client(timeout=httpx.Timeout(60, connect=15))
         self.max_retries = max_retries
         self.calls = 0
@@ -82,7 +88,9 @@ class LiveGmailReadOnly:
         self._next_t = time.monotonic()
 
     def _pace(self, units):
-        """Space calls so that units / second stays at the current rate."""
+        """Space calls so that units / second stays at the current rate. Quick: a few calls per click, no spacing."""
+        if self.quick:
+            return
         now = time.monotonic()
         if self._next_t > now:
             time.sleep(self._next_t - now)
@@ -123,6 +131,8 @@ class LiveGmailReadOnly:
             try:
                 r = self.http.get(API + path, params=params, headers={"Authorization": f"Bearer {self.creds.token}"})
             except httpx.TransportError as e:          # network hiccup / timeout: retry
+                if self.quick and attempt:
+                    raise GmailBusy("Gmail did not answer. Try again in a moment.") from None
                 wait = min(60, 2 ** attempt) + random.random()
                 self.notify(f"  network problem ({type(e).__name__}), retrying in {wait:.0f} s")
                 time.sleep(wait)
@@ -144,6 +154,11 @@ class LiveGmailReadOnly:
                     wait = self._retry_after(r) or min(15 * 60, 30 * (attempt + 1))
                 else:
                     wait = min(64, 2 ** attempt) + random.random()
+                if self.quick:                         # the user is waiting: one short retry, never a long pause
+                    if attempt or wait > 5:
+                        raise GmailBusy("Gmail is busy right now (too many requests, often while a scan runs). "
+                                        "Try again in a minute." if limited else "Gmail did not answer. Try again in a moment.")
+                    wait = min(wait, 2.0)
                 self.notify(f"  Google: {self.last_reason[:110]}\n  -> waiting {wait:.0f} s, then continuing slower "
                             f"({self.rate * 6:.0f} conversations/min)" if limited else f"  Google error {r.status_code}, retrying in {wait:.0f} s")
                 time.sleep(wait)
@@ -172,6 +187,23 @@ class LiveGmailReadOnly:
     def get_thread(self, thread_id):
         return self._get(f"/threads/{thread_id}", {"format": "full"})
 
+    def _get_now(self, path, params=None):
+        """One try, no pacing or long waits: the user is looking at the screen. KeyError when it is no longer in Gmail."""
+        from google.auth.transport.requests import Request
+        if not self.creds.valid:
+            self.creds.refresh(Request())
+        r = self.http.get(API + path, params=params, headers={"Authorization": f"Bearer {self.creds.token}"})
+        if r.status_code == 404:
+            raise KeyError(path)
+        r.raise_for_status()
+        return r.json()
+
+    def get_message(self, message_id):
+        return self._get_now(f"/messages/{message_id}", {"format": "full"})
+
+    def get_attachment(self, message_id, attachment_id):
+        return self._get_now(f"/messages/{message_id}/attachments/{attachment_id}")
+
     def history_since(self, history_id, page_token=None):
         """One page of changes since history_id; None when Gmail no longer keeps that far back (404)."""
         try:
@@ -189,7 +221,7 @@ class LiveGmailReadOnly:
     def _write_modify_messages(self, *a, **k):
         raise WritesNotAllowed("Read-only connection.")
 
-    _write_trash_message = _write_create_draft = _write_update_draft = _write_deliver = _write_modify_messages
+    _write_trash_message = _write_untrash_message = _write_delete_draft = _write_create_draft = _write_update_draft = _write_deliver = _write_modify_messages
 
 
 def load_draft_credentials():
@@ -240,7 +272,7 @@ def load_outgoing_credentials():
     return creds
 
 
-def build_raw(to, cc, subject, body, in_reply_to, references) -> str:
+def build_raw(to, cc, subject, body, in_reply_to, references, files=()) -> str:
     m = EmailMessage()
     m["To"] = ", ".join(to)
     if cc:
@@ -249,7 +281,14 @@ def build_raw(to, cc, subject, body, in_reply_to, references) -> str:
     if in_reply_to:
         m["In-Reply-To"] = in_reply_to
         m["References"] = references or in_reply_to
-    m.set_content(body)
+    from ..mailhtml import reply_html, reply_plain              # HTML part with **bold** *italic* __underline__ - lists
+    m.set_content(reply_plain(body))
+    m.add_alternative(reply_html(body), subtype="html")
+    for name, mime, data in files:
+        main, _, kind = (mime or "").lower().partition("/")
+        if not re.fullmatch(r"[\w.+-]+", kind, re.A) or main not in ("application", "image", "audio", "video", "text"):
+            main, kind = "application", "octet-stream"          # attached emails and odd types: bytes untouched
+        m.add_attachment(data, maintype=main, subtype=kind, filename=name)
     return base64.urlsafe_b64encode(m.as_bytes()).decode()
 
 
@@ -267,21 +306,28 @@ class LiveGmail(LiveGmailReadOnly):
     def can_send(self):
         return self.out_creds is not None
 
-    def _write_deliver(self, thread_id, to, cc, subject, body, in_reply_to, references):
+    def _write_deliver(self, thread_id, to, cc, subject, body, in_reply_to, references, files=()):
         """Sends. Exactly one POST, never repeated. NotSent = certainly not out; any other error = unknown."""
         from google.auth.transport.requests import Request
         if not self.out_creds:
             raise WritesNotAllowed("Sending is not allowed. Settings > Allow sending.")
         try:
-            raw = build_raw(to, cc, subject, body, in_reply_to, references)
+            raw = build_raw(to, cc, subject, body, in_reply_to, references, files)
+            base, head, kw = API, {}, {"json": {"raw": raw, "threadId": thread_id}}
+            if files:
+                cut = "om" + secrets.token_hex(16)
+                base, head = UPLOAD, {"Content-Type": f"multipart/related; boundary={cut}"}
+                kw = {"params": {"uploadType": "multipart"}, "content":
+                      (f"--{cut}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps({'threadId': thread_id})}"
+                       f"\r\n--{cut}\r\nContent-Type: message/rfc822\r\n\r\n").encode()
+                      + base64.urlsafe_b64decode(raw) + f"\r\n--{cut}--\r\n".encode()}
             if not self.out_creds.valid:
                 self.out_creds.refresh(Request())
         except Exception as e:  # noqa: BLE001 — before the call
             raise NotSent(f"The email could not be prepared ({type(e).__name__}).") from None
         self._pace(100)
         try:
-            r = self.http.post(API + "/messages/send", json={"raw": raw, "threadId": thread_id},
-                               headers={"Authorization": f"Bearer {self.out_creds.token}"})
+            r = self.http.post(base + "/messages/send", headers={"Authorization": f"Bearer {self.out_creds.token}", **head}, **kw)
         except httpx.ConnectError:
             raise NotSent("No connection to Gmail.") from None
         self.calls += 1
@@ -316,6 +362,9 @@ class LiveGmail(LiveGmailReadOnly):
     def _write_trash_message(self, msg_id):
         self._modify_call(f"/messages/{msg_id}/trash", None, 5)   # recoverable for 30 days; never messages.delete
 
+    def _write_untrash_message(self, msg_id):
+        self._modify_call(f"/messages/{msg_id}/untrash", None, 5)  # Undo of a trash (D78)
+
     @property
     def can_draft(self):
         return self.draft_creds is not None
@@ -332,7 +381,7 @@ class LiveGmail(LiveGmailReadOnly):
         self.calls += 1
         if r.status_code >= 400:              # no automatic retry: a retried create could leave two drafts
             raise RuntimeError(f"Gmail refused the draft: {self._reason(r)}")
-        return r.json()
+        return {} if method == "DELETE" else r.json()   # drafts.delete answers with an empty body
 
     def list_draft_ids(self, thread_id):
         if not self.draft_creds:
@@ -348,6 +397,9 @@ class LiveGmail(LiveGmailReadOnly):
     def _write_create_draft(self, thread_id, to, cc, subject, body, in_reply_to, references):
         raw = build_raw(to, cc, subject, body, in_reply_to, references)
         return self._drafts_call("POST", "/drafts", json={"message": {"raw": raw, "threadId": thread_id}})["id"]
+
+    def _write_delete_draft(self, draft_id):
+        self._drafts_call("DELETE", f"/drafts/{draft_id}")        # Undo of a saved draft (D78); gmail.compose allows it
 
     def _write_update_draft(self, draft_id, to, cc, subject, body, in_reply_to, references, thread_id=None):
         raw = build_raw(to, cc, subject, body, in_reply_to, references)

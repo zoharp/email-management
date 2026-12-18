@@ -170,7 +170,15 @@ def test_api_round_trip():
         assert r["end_date"] == "2026-12-22"
         assert c.post("/api/reminders", json={"title": "No date"}).status_code == 400
         assert c.patch(f"/api/reminders/{r['id']}", json={"start_date": "2026-12-21"}).json()["start_date"] == "2026-12-21"
-        assert c.post(f"/api/reminders/{r['id']}/task").json()["task_id"]
+        kid = c.post(f"/api/reminders/{r['id']}/task").json()["task_id"]
+        assert kid
+        status = lambda: next(i for i in c.get("/api/reminders").json()["items"] if i["id"] == r["id"])["status"]  # noqa: E731
+        c.patch(f"/api/tasks/{kid}", json={"status": "Done"})                    # task done = reminder done (R211)
+        assert status() == "done"
+        c.patch(f"/api/tasks/{kid}", json={"status": "Open"})                    # opened again (Undo) = reminder back
+        assert status() == "open"
+        c.patch(f"/api/tasks/{kid}", json={"status": "Canceled"})                # canceled: the date still matters
+        assert status() == "open"
         assert c.post("/api/reminders/find-again").status_code == 200
         assert c.get("/api/review").status_code == 200
 

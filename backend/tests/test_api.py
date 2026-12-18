@@ -67,7 +67,12 @@ def test_insights_crm_search_playbook_tasks_help(client):
     assert i["overlooked"] and i["excluded"]["promo"] > 0
     orgs = client.get("/api/orgs").json()
     halden = next(o for o in orgs if o["name"] == "Halden Surgical")
-    assert client.get(f"/api/orgs/{halden['id']}").json()["years"]
+    years = client.get(f"/api/orgs/{halden['id']}").json()["years"]
+    assert years
+    # R145: each conversation in the company history names who wrote its newest email
+    items = [x for y in years for x in y["items"]]
+    assert all(x["last_from"] for x in items)
+    assert all("<" not in x["last_from"] for x in items)
     ppl = client.get("/api/people", params={"q": "Dana"}).json()
     assert client.patch(f"/api/people/{ppl[0]['id']}", json={"importance": "vip", "notes": "Prefers short emails"}).json()["importance"] == "vip"
     assert client.get("/api/playbook").json()["vips"][0]["name"] == "Dana Whitlock"
@@ -93,6 +98,9 @@ def test_scan_now_endpoint(client):
         time.sleep(0.1)
     assert st["running"] is False and st["error"] is None and st["last_result"]["kind"] == "update"
     assert st["last_sync_at"] and st["gmail_connected"] is True
+    # Review's quiet update on open (R148): skipped, no error, right after an update
+    q = client.post("/api/sync", json={"quiet": True}).json()
+    assert q.get("skipped") is True and q["running"] is False
 
 
 def test_review_card_keeps_its_task_after_refresh(client):
@@ -119,6 +127,10 @@ def test_thread_side_panel_tasks(client):
     assert other in {k["id"] for k in d["org"]["tasks"]} and other not in {k["id"] for k in d["tasks"]}
     client.patch(f"/api/tasks/{kid}", json={"due_date": "2026-12-01"})
     assert client.patch(f"/api/tasks/{kid}", json={"due_date": ""}).json()["due_date"] is None      # cleared = no date, not ''
+    client.patch(f"/api/tasks/{kid}", json={"notes": "Call first\nשלום"})
+    row = next(k for k in client.get("/api/tasks").json() if k["id"] == kid)
+    assert row["notes"] == "Call first\nשלום"
+    assert row["thread_last_ms"] > 0                          # last email date of the conversation, shown on the task
     assert client.patch(f"/api/tasks/{kid}", json={"status": "Done"}).json()["status"] == "Done"
 
 
@@ -151,3 +163,14 @@ def test_accept_all_suggestions(client):
     assert client.get("/api/orgs-sort").json()["suggested"] == 0
     kinds = {o["id"]: o["kind"] for o in client.get("/api/orgs").json()}
     assert all(kinds.get(o["id"]) == o["suggestion"]["kind"] for o in sug)
+
+
+
+def test_orgs_for_emails_kind_and_company(client):
+    """R230: each To / Cc address gets its company (logo) and colour kind: internal / customer / other."""
+    from app.main import S
+    me = next(iter(S.internal_domains))
+    r = client.get("/api/orgs-for-emails", params={"emails": f"x@haldensurgical.test,a@gmail.com,b@{me}"}).json()
+    assert r["x@haldensurgical.test"]["kind"] == "customer" and r["x@haldensurgical.test"]["name"]
+    assert r["a@gmail.com"] == {"kind": "other"}
+    assert r[f"b@{me}"]["kind"] == "internal"

@@ -7,7 +7,7 @@ import datetime as dt
 import statistics
 from zoneinfo import ZoneInfo
 
-from . import assistant, charges, handling, reminders, review, summaries
+from . import assistant, charges, handling, recipients, reminders, review, summaries
 from .playbook import Rules
 
 LOOK_BACK = 14            # days of Inbox mail Home considers by itself; older conversations appear when planned
@@ -52,7 +52,7 @@ def _planned_done(con, thread_id, plan, handled_label):
     return bool(labels & {handled_label, "TRASH", "SPAM"})
 
 
-def _emails(con, user_id, mailbox_id, today, tz, internal_domains, skip_threads):
+def _emails(con, user_id, mailbox_id, today, tz, internal_domains, skip_threads, me=None):
     start = review.day_window(today - dt.timedelta(days=LOOK_BACK - 1), tz)[0]
     day_start, end = review.day_window(today, tz)
     handled_label = con.execute("SELECT handled_label_id FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone()[0]
@@ -75,6 +75,7 @@ def _emails(con, user_id, mailbox_id, today, tz, internal_domains, skip_threads)
     money = charges.for_threads(con, user_id, groups)
     helper = assistant.review_suggestions(con, user_id, list(groups))
     said = summaries.cached(con, list(groups))
+    addrs = recipients.my_addresses(con, mailbox_id, [me] if me else ())     # only in Cc = one level lower (R173)
     out = []
     for tid, ids in groups.items():
         plan = plans.get(tid)
@@ -83,7 +84,7 @@ def _emails(con, user_id, mailbox_id, today, tz, internal_domains, skip_threads)
             continue                                            # taken off Home, nothing new since
         if planned and _planned_done(con, tid, plan, handled_label):
             continue
-        r = review.recommend(con, user_id, mailbox_id, tid, ids, rules, set(internal_domains))
+        r = review.recommend(con, user_id, mailbox_id, tid, ids, rules, set(internal_domains), addrs)
         h = mine.get(gids[tid])
         handling.apply_to(r, h, None if h else handling.match(types, r["from_email"], r["subject"], r["body"]))
         assistant.apply_to_review(r, helper.get(tid), bool(h))
@@ -110,7 +111,7 @@ def _emails(con, user_id, mailbox_id, today, tz, internal_domains, skip_threads)
         if s and s["latest_message_id"] == r["latest_message_id"]:
             r.update(topic=s["topic"], gist=s["gist"])
         out.append({k: r.get(k) for k in ("gmail_thread_id", "subject", "topic", "gist", "org", "org_id", "from", "from_email",
-                                          "date_ms", "priority", "vip", "star", "owner")}
+                                          "date_ms", "priority", "vip", "star", "owner", "my_role")}
                    | {"bucket": b, "planned": planned, "do_date": plan["do_date"] if planned else None})
     out.sort(key=lambda e: (e["bucket"] != "today", review.PRIO[e["priority"]], not e["vip"], -e["date_ms"]))
     return out
@@ -123,7 +124,7 @@ def build(con, user_id, mailbox_id, today: dt.date, tz, internal_domains=(), me=
     rem = [{**r, "bucket": "today" if r["start_date"] <= today.isoformat() else "week"}
            for r in reminders.listing(con, user_id, today, days_back=0, me=me)
            if r["status"] == "open" and r["start_date"] <= end and r["task_id"] not in shown]
-    emails = _emails(con, user_id, mailbox_id, today, tz, internal_domains, {k["thread_id"] for k in tasks if k["thread_id"]})
+    emails = _emails(con, user_id, mailbox_id, today, tz, internal_domains, {k["thread_id"] for k in tasks if k["thread_id"]}, me)
     return {"today": today.isoformat(), "week_end": end, "tasks": tasks, "later_critical": later, "reminders": rem, "emails": emails}
 
 
@@ -199,3 +200,96 @@ def stats(con, user_id, mailbox_id, today: dt.date, tz, me=None) -> dict:
     inbox = len(review.eligible(con, mailbox_id, start, end))
     return {"mail": list(mail.values()), "ahead": [{"day": d, **v} for d, v in ahead.items()], "open_tasks": prio, "overdue": overdue,
             "done_week": done, "inbox": inbox, "reply_h": _median(recent), "reply_prev_h": _median(before)}
+
+
+# ---------------- momentum: is the backlog growing or closing? ----------------
+MOMENTUM_DAYS = 180
+
+
+def momentum(con, user_id, mailbox_id, today: dt.date, tz, days: int = MOMENTUM_DAYS) -> dict:
+    """Per day for the last `days`: new, closed and open-at-day-end items. An item is an open task, or a conversation
+    waiting for me (a person's email after my last reply). A conversation with a task counts once, as the task.
+    Approximate: a task closes on its last update when Done/Canceled; a conversation closes at my next email, at the app's
+    Handled/Trash action, or (archived in Gmail, no date known) on the day it arrived. A person's email after an app
+    Handled/Trash opens a new item."""
+    zone = ZoneInfo(tz)
+    day0 = today - dt.timedelta(days=days - 1)
+    local = lambda ms: dt.datetime.fromtimestamp(ms / 1000, zone).date()  # noqa: E731
+    iso = lambda s: dt.datetime.strptime(s[:19].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc).astimezone(zone).date()  # noqa: E731
+    items = []                                    # (opened date, closed date or None)
+    with_task = set()
+    for tid, st, c, u in con.execute("SELECT thread_id, status, created_at, updated_at FROM tasks WHERE user_id=?", (user_id,)):
+        if tid:
+            with_task.add(tid)
+        items.append((iso(c), iso(u) if st in ("Done", "Canceled") else None))
+    acted = {}                                                 # thread -> sorted [(ms, date)] of app actions that close it
+    for tid, fin in con.execute(
+            "SELECT i.thread_id, i.finished_at FROM action_items i JOIN action_batches b ON b.id=i.batch_id "
+            "WHERE b.mailbox_id=? AND i.result='done' AND i.action IN ('handled','latest','trash','trash_thread','reply') "
+            "AND i.finished_at IS NOT NULL", (mailbox_id,)):
+        t = dt.datetime.strptime(fin[:19].replace(" ", "T"), "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
+        acted.setdefault(tid, []).append((int(t.timestamp() * 1000), iso(fin)))
+    for v in acted.values():
+        v.sort()
+    handled = con.execute("SELECT handled_label_id FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone()[0]
+    rows = con.execute(
+        "SELECT m.id, m.thread_id, m.internal_ms, m.direction, m.is_bulk FROM messages m JOIN threads t ON t.id=m.thread_id "
+        "WHERE t.mailbox_id=? AND t.excluded IS NULL AND m.direction!='draft' ORDER BY m.thread_id, m.internal_ms", (mailbox_id,)).fetchall()
+
+    def first_act(tid, after_ms, before_ms=None):
+        return next((d for a, d in acted.get(tid, ()) if a >= after_ms and (before_ms is None or a < before_ms)), None)
+
+    def close(tid, opened, opened_ms, last_in):
+        d = first_act(tid, opened_ms)
+        if d:
+            return d
+        labels = {r[0] for r in con.execute("SELECT label_id FROM message_labels WHERE message_id=?", (last_in,))}
+        if "INBOX" in labels and not labels & {handled, "TRASH", "SPAM"}:
+            return None                                       # still waiting in the Inbox
+        return opened                                          # archived / handled in Gmail: date unknown
+
+    cur = None                                                 # [thread, opened date, last incoming message id, opened ms]
+    for mid, tid, ms, way, bulk in rows + [(None, None, 0, "out", 0)]:
+        if cur and cur[0] != tid:
+            if cur[1] is not None:
+                items.append((cur[1], close(cur[0], cur[1], cur[3], cur[2])))
+            cur = None
+        if tid is None or tid in with_task:
+            continue
+        if cur is None:
+            cur = [tid, None, None, None]
+        if way == "in" and not bulk:
+            if cur[1] is not None:
+                d = first_act(tid, cur[3], ms)                 # Handled / Trash in the app before this email:
+                if d:                                          # that item closed, this email opens a new one
+                    items.append((cur[1], d))
+                    cur[1] = None
+            if cur[1] is None:
+                cur[1], cur[3] = local(ms), ms
+            cur[2] = mid
+        elif way == "out" and cur[1] is not None:
+            items.append((cur[1], local(ms)))                  # I replied
+            cur[1] = cur[2] = cur[3] = None
+    n = days
+    new, closed, delta = [0] * n, [0] * n, [0] * (n + 1)
+    at = lambda d: (d - day0).days  # noqa: E731
+    for o, c in items:
+        if c is not None and c < o:
+            c = o
+        if o >= day0 and at(o) < n:
+            new[at(o)] += 1
+        if c is not None and c >= day0 and at(c) < n:
+            closed[at(c)] += 1
+        if c is not None and c <= o:
+            continue                                           # opened and closed the same day: never open at a day end
+        a = max(0, at(o))
+        b = n if c is None else min(n, at(c))
+        if a < n and b > a:
+            delta[a] += 1
+            delta[b] -= 1
+    open_, run = [], 0
+    for i in range(n):
+        run += delta[i]
+        open_.append(run)
+    return {"start": day0.isoformat(), "days": [{"day": (day0 + dt.timedelta(days=i)).isoformat(), "new": new[i],
+                                                  "closed": closed[i], "open": open_[i]} for i in range(n)]}

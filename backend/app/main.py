@@ -18,13 +18,14 @@ from fastapi import Body, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import actions, ai_usage, analysis, assistant, auth, brief, cards, charges, crm, drafts, handling, home, orgsite, orgsort, people_stats, playbook, profiles, reminders, reply_style, review, semantic, sending, summaries, teach, topics, vip, wizard
-from .db import connect
-from .gmail.base import WritesNotAllowed
+from urllib.parse import quote
+from . import actions, ai_usage, amounts, analysis, assistant, attachments, auth, brief, customers, cards, datasources, deals, charges, crm, drafts, groups, handling, keyfacts, links, notes, home, topic_extract, mailhtml, models, orgsite, orgsort, people_stats, person_brief, playbook, profiles, recipients, reminders, reply_style, review, sales, semantic, sending, signatures, smartsearch, spelling, summaries, tasklink, teach, topics, vip, wizard, writing_coach
+from .db import ThreadCon, connect
+from .gmail.base import GmailBusy, WritesNotAllowed
 from .refresh import scanned_from as scan_start
 from .syncjob import AutoRefresh, SyncJob
 
-VERSION = "0.1.37"
+VERSION = "0.1.104"
 ROOT = Path(__file__).resolve().parents[2]
 MODE = os.getenv("GMAIL_MODE", "fake").strip().lower()   # cmd `set X=y && ...` keeps a trailing space
 ACCESS_KEY = os.getenv("APP_ACCESS_KEY", "")
@@ -34,6 +35,7 @@ TZ = os.getenv("MAIL_TZ", "America/New_York")
 class State:
     con = None
     adapter = None
+    quick = None          # live: the connection for the user's clicks (no scan pauses)
     user_id = mailbox_id = None
     my_emails: list[str] = []
     internal_domains: set[str] = set()
@@ -76,7 +78,7 @@ def boot():
             raise RuntimeError("GMAIL_MODE=live needs Google sign-in (backend/secrets/client_secret.json) or APP_ACCESS_KEY.")
         from .gmail.live import LiveGmailReadOnly, load_credentials
         db_file = os.getenv("MAIL_DB") or str(ROOT / "backend" / "data" / "mail.db")
-        S.con = connect(db_file)
+        S.con = ThreadCon(db_file)                    # one connection per request thread (R109)
         connect_gmail()
         mb = S.con.execute("SELECT * FROM mailboxes WHERE mode='live' ORDER BY id LIMIT 1").fetchone()
         if not mb and S.adapter:                       # Gmail connected but never scanned: set the mailbox up
@@ -91,6 +93,8 @@ def boot():
         playbook.seed(S.con, S.user_id)
         vip.seed(S.con, S.user_id)
         wizard.seed(S.con, S.user_id)
+        from .shared_names import fix_people
+        fix_people(S.con, S.user_id)                 # support@ / info@ named after the team, not one sender (R242)
         S.job = SyncJob(lambda: connect(db_file),
                         lambda notify: LiveGmailReadOnly(load_credentials(interactive=False), notify=notify),
                         _ids, on_done=_after_refresh, errlog=ROOT / "backend" / "data" / "reports" / "scan-errors.log")
@@ -104,6 +108,7 @@ def boot():
         raise RuntimeError(f"Unknown GMAIL_MODE {MODE}")
     S.internal_domains = {e.rsplit("@", 1)[-1] for e in S.my_emails}
     vip.apply(S.con, S.user_id, S.internal_domains)   # new rules / new people since the last run
+    amounts.fix_saved(S.con, S.user_id)               # once: "19K EUR" → "19,000 EUR" in saved summaries (R208)
     S.live_writes_allowed = _load_live_writes()
     if semantic.available(S.con):
         S.embedder = semantic.make_embedder()
@@ -149,9 +154,16 @@ def connect_gmail() -> bool:
         except Exception:  # noqa: BLE001 — sending revoked: shows as not allowed
             ocreds = None
         S.adapter = LiveGmail(creds, dcreds, mcreds, ocreds, notify=lambda t: None)
+        # The user's clicks get their own connection: never queued behind the scan's "too fast" pauses
+        S.quick = LiveGmail(creds, dcreds, mcreds, ocreds, notify=lambda t: None, quick=True)
     except Exception:  # noqa: BLE001 — no token, or Google revoked it: the app stays browsable
-        S.adapter = None
+        S.adapter = S.quick = None
     return S.adapter is not None
+
+
+def _click():
+    """The Gmail connection for something the user just clicked (Send, previews, Move to Handled, Undo, Formatted)."""
+    return getattr(S, "quick", None) or S.adapter
 
 
 def _ids():
@@ -170,6 +182,12 @@ def _after_refresh():
 
 
 app = FastAPI(title="Orcanos Mail", version=VERSION)
+
+
+@app.exception_handler(GmailBusy)
+def _gmail_busy(request, e):
+    """A click's Gmail read was refused or got no answer: say so now instead of waiting minutes. Nothing changed."""
+    return JSONResponse({"detail": str(e)}, status_code=503)
 
 
 @app.on_event("startup")
@@ -240,7 +258,7 @@ def google_start(gmail: int = 0, drafts: int = 0, modify: int = 0, outgoing: int
     gmail=1 (Connect Gmail): also asks for read-only Gmail access so the app can scan by itself.
     drafts=1 (Allow drafts): asks for gmail.compose only, kept as its own drafts-only token (D31).
     modify=1 (Allow Gmail changes): asks for gmail.modify only, kept as its own labels/Trash token (D37).
-    outgoing=1 (Allow sending): asks for gmail.send only, kept as its own send token (D69)."""
+    outgoing=1 (Allow sending): asks for gmail.send only, kept as its own send token (D70)."""
     if not auth.client_config():
         raise HTTPException(400, "Google sign-in is not set up (backend/secrets/client_secret.json).")
     url, state_cookie = auth.start(FRONTEND_URL + "/", gmail=bool(gmail) and MODE == "live",
@@ -308,9 +326,27 @@ def get_sync():
     return sync_state()
 
 
+def _first_days(body):
+    """Review's period → days for SyncJob (R227): False = not given, None = all Inbox."""
+    key = (body or {}).get("first")
+    return {"today": 0, "7d": 7, "30d": 30, "90d": 90, "backlog": None}.get(key, False) if key else False
+
+
 @app.post("/api/sync")
 def start_sync(body: dict | None = Body(None)):
-    """Scan now; with {"from": "YYYY-MM-DD"} reads the earlier mail back to that date (read-only)."""
+    """Scan now; with {"from": "YYYY-MM-DD"} reads the earlier mail back to that date (read-only).
+    {"quiet": true} (Review opened, R148): a quick update from Gmail; the screens are not reloaded, Review drops
+    conversations already moved to Trash / Handled. Skipped (no error) when one is running or the last ran < 2 min ago.
+    {"first": "today" | "7d" | "30d" | "90d" | "backlog"} = Review's period: its Inbox mail is read first (R227)."""
+    first = _first_days(body)
+    if body and body.get("quiet"):
+        st = sync_state()
+        last = st.get("last_sync_at")
+        recent = bool(last) and time.time() - dt.datetime.strptime(last[:19], "%Y-%m-%dT%H:%M:%S").replace(
+            tzinfo=dt.timezone.utc).timestamp() < 120
+        if st.get("running") or recent or (MODE == "live" and S.adapter is None) or not S.job.start("review", first_days=first):
+            return {**sync_state(), "skipped": True}
+        return sync_state()
     since = None
     if body and body.get("from"):
         try:
@@ -323,7 +359,7 @@ def start_sync(body: dict | None = Body(None)):
             raise HTTPException(400, "Pick a date after 2000.")
     if MODE == "live" and S.adapter is None and not connect_gmail():
         raise HTTPException(400, "Connect Gmail first.")
-    if not S.job.start("earlier" if since else "button", since=since):
+    if not S.job.start("earlier" if since else "button", since=since, first_days=first):
         raise HTTPException(409, "A scan is already running.")
     if S.auto:
         S.auto.next_at = time.time() + S.auto.minutes * 60
@@ -334,6 +370,121 @@ def start_sync(body: dict | None = Body(None)):
 def get_stars():
     """{gmail_thread_id: star type}; the screens show the icon wherever a conversation is listed (Star.jsx)."""
     return analysis.star_map(S.con, S.mailbox_id)
+
+
+@app.get("/api/thread-topics")
+def get_thread_topics():
+    """{gmail_thread_id: topics}; the screens show the labels wherever a conversation is listed (TopicTag.jsx)."""
+    return handling.topic_map(S.con, S.user_id)
+
+
+@app.get("/api/thread-notes")
+def get_thread_notes():
+    """{gmail_thread_id: {note, updated_at}}: the user's own note on a conversation (NoteTag.jsx, R219)."""
+    return notes.note_map(S.con, S.user_id)
+
+
+@app.put("/api/thread-notes/{gid}")
+def put_thread_note(gid: str, body: dict = Body(...)):
+    """{note}: set the note of a conversation; empty text removes it. App only, never Gmail."""
+    try:
+        return {"note": notes.save(S.con, S.user_id, gid, body.get("note"))}
+    except crm.EditError as e:
+        raise HTTPException(e.status, str(e))
+
+
+@app.get("/api/thread-roles")
+def get_thread_roles():
+    """{gmail_thread_id: 'to' | 'cc' | 'other'}: was I in To or only in Cc of the newest email I got (RoleTag.jsx, R173)."""
+    return recipients.thread_map(S.con, S.mailbox_id, S.my_emails)
+
+
+@app.get("/api/thread-customers")
+def get_thread_customers():
+    """{gmail_thread_id: [{id, name, kind}]}: which customer each conversation is about (CustomerTag.jsx, R168)."""
+    return customers.thread_map(S.con, S.user_id, S.mailbox_id)
+
+
+@app.get("/api/orgs/{oid}/brief")
+def get_org_brief(oid: int):
+    """The saved customer summary + how many of its conversations changed since. DB only."""
+    v = customers.view(S.con, S.user_id, S.mailbox_id, oid)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.post("/api/orgs/{oid}/brief")
+def post_org_brief(oid: int, body: dict | None = Body(None)):
+    """Update the customer summary. {click: true} = the user pressed Summarize; {first: true} = the customer's page may
+    write the first one by itself (under the daily limit). Otherwise only a saved summary is brought up to date (D86)."""
+    b = body or {}
+    try:
+        v = customers.update(S.con, S.user_id, S.mailbox_id, oid, click=bool(b.get("click")), first=bool(b.get("first")))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("customer summary failed: %s", type(e).__name__)
+        raise HTTPException(502, "Claude could not write the customer summary. Try again.")
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+# ---------------- links found in mail (R213) ----------------
+@app.get("/api/threads/{gid}/links")
+def get_thread_links(gid: str):
+    """Every http(s) link in one conversation, first written first. Plain, DB only, no Claude."""
+    v = links.for_thread(S.con, S.mailbox_id, gid)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.get("/api/orgs/{oid}/links")
+def get_org_links(oid: int, days: int = links.DAYS):
+    """Links in the company's mail of the last `days` days (0 = all time), newest first. Plain, DB only."""
+    v = links.for_org(S.con, S.user_id, S.mailbox_id, oid, days)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.get("/api/people/{pid}/links")
+def get_person_links(pid: int, days: int = links.DAYS):
+    """Links in mail they wrote or you sent them, last `days` days (0 = all time), newest first. Plain, DB only."""
+    v = links.for_person(S.con, S.user_id, pid, days)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.get("/api/orgs/{oid}/deal")
+def get_org_deal(oid: int):
+    """The saved deal summary of a prospect + how many of its conversations changed since (R207, D100). DB only."""
+    v = deals.view(S.con, S.user_id, S.mailbox_id, oid)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.post("/api/orgs/{oid}/deal")
+def post_org_deal(oid: int, body: dict | None = Body(None)):
+    """Update the deal summary. {click: true} = the user asked; {first: true} = the Deal tab may write the first one by
+    itself under the daily limit. Otherwise only a saved summary is brought up to date."""
+    b = body or {}
+    try:
+        v = deals.update(S.con, S.user_id, S.mailbox_id, oid, click=bool(b.get("click")), first=bool(b.get("first")))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("deal summary failed: %s", type(e).__name__)
+        raise HTTPException(502, "Claude could not write the deal summary. Try again.")
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.get("/api/deals")
+def get_deals():
+    """Every prospect with whether it has a deal summary and how many conversations changed (Prospects → Deal history for all)."""
+    return deals.prospects(S.con, S.user_id, S.mailbox_id)
 
 
 # ---------------- review ----------------
@@ -349,7 +500,27 @@ def get_review(date: str | None = None, start: str | None = None, end: str | Non
         a, b = review.day_window(dt.date.fromisoformat(date) if date else today(), TZ)
     reminders.find(S.con, S.mailbox_id, S.user_id, _tz())        # new dates first, so the cards show them
     charges.find(S.con, S.mailbox_id, S.user_id)                 # and charges (💳 $4.99 · 4400)
-    return review.run_review(S.con, S.user_id, S.mailbox_id, a, b, scope, S.internal_domains, today())
+    sales.find(S.con, S.mailbox_id, S.user_id, S.internal_domains)   # and sales conversations (Sales topic / Sales?)
+    return review.run_review(S.con, S.user_id, S.mailbox_id, a, b, scope, S.internal_domains, today(), S.my_emails)
+
+
+@app.post("/api/sales/{gid}")
+def post_sales(gid: str, body: dict = Body(...)):
+    """Add to Sales (`add: true`) or Not sales (`add: false`) on a Review card (R165). App state only: never Gmail."""
+    try:
+        return sales.decide(S.con, S.user_id, S.mailbox_id, gid, bool(body.get("add")))
+    except ValueError as e:
+        raise HTTPException(404, str(e))
+
+
+@app.post("/api/review/choice")
+def post_review_choice(body: dict = Body(...)):
+    """Remember the action picked on a Review card. App state only: never Gmail."""
+    try:
+        review.save_choice(S.con, S.user_id, S.mailbox_id, body.get("gmail_thread_id"), body.get("message_id"), body.get("action"))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
 
 
 @app.post("/api/review/summaries")
@@ -379,10 +550,11 @@ def get_brief(gid: str):
 
 
 @app.post("/api/threads/{gid}/brief")
-def post_brief(gid: str):
-    """Add only what is new: reads missing history from Gmail once (read-only), sends Claude only uncovered emails."""
+def post_brief(gid: str, body: dict | None = Body(None)):
+    """Add only what is new: reads missing history from Gmail once (read-only), sends Claude only uncovered emails.
+    {click: true} = the user pressed Summarize; without it Claude runs only when the brief may write itself (D86)."""
     try:
-        v = brief.update(S.con, S.user_id, S.mailbox_id, gid, S.adapter)
+        v = brief.update(S.con, S.user_id, S.mailbox_id, gid, S.adapter, click=bool((body or {}).get("click")))
     except Exception as e:  # noqa: BLE001 - what is saved stays on screen
         logging.getLogger(__name__).warning("brief failed: %s", type(e).__name__)
         raise HTTPException(502, f"The AI could not write the summary: {type(e).__name__}")
@@ -437,8 +609,8 @@ def get_thread(gid: str):
     if not t:
         raise HTTPException(404)
     msgs = [dict(r) for r in S.con.execute(
-        "SELECT m.gmail_message_id, m.internal_ms, m.direction, m.from_name, m.from_email, m.to_emails, m.cc_emails, "
-        "m.subject, m.body_text, m.snippet, (SELECT group_concat(label_id) FROM message_labels l WHERE l.message_id=m.id) labels, "
+        "SELECT m.gmail_message_id, m.internal_ms, m.direction, m.from_name, m.from_email, m.reply_to, m.to_emails, m.cc_emails, "
+        "m.subject, m.body_text, m.snippet, m.attachments, (SELECT group_concat(label_id) FROM message_labels l WHERE l.message_id=m.id) labels, "
         "p.importance, p.instructions person_notes FROM messages m LEFT JOIN people p ON p.id=m.person_id "
         "WHERE m.thread_id=? AND m.direction!='draft' ORDER BY m.internal_ms", (t["id"],))]
     org = org_detail(t["oid"]) if t["oid"] else None
@@ -448,15 +620,115 @@ def get_thread(gid: str):
     ids = sorted({x for m in msgs for x in (m["labels"] or "").split(",") if x})
     for m in msgs:
         m["label_names"] = analysis.display_labels((m["labels"] or "").split(","), names)
+        m["attachments"] = None if m["attachments"] is None else json.loads(m["attachments"])   # None = not read yet (R152)
     notes = [dict(r) for r in S.con.execute("SELECT kind, status, note, updated_at FROM insight_marks WHERE user_id=? AND "
                                              "gmail_thread_id=? AND note IS NOT NULL AND note!=''", (S.user_id, gid))]
-    in_topics = [dict(r) for r in S.con.execute("SELECT t.key, t.title, t.category FROM topic_threads tt JOIN topics t ON "
+    in_topics = [dict(r) for r in S.con.execute("SELECT t.id, t.key, t.title, t.category, t.icon FROM topic_threads tt JOIN topics t ON "
                                                  "t.id=tt.topic_id WHERE tt.gmail_thread_id=? AND tt.excluded=0 AND t.user_id=?",
                                                  (gid, S.user_id))]
     taught = teach.relevant(S.con, S.user_id, t["subject"], *(m["body_text"] or m["snippet"] or "" for m in msgs))
     people_cards = cards.for_thread(S.con, S.user_id, msgs, S.my_emails)
+    mine = recipients.my_addresses(S.con, S.mailbox_id, S.my_emails)
+    for m in msgs:
+        m["my_role"] = recipients.role(m["to_emails"], m["cc_emails"], mine) if m["direction"] == "in" else None
+        m["rcpt"] = recipients.listing(S.con, m["to_emails"], m["cc_emails"], mine)
     return {"thread": dict(t), "messages": msgs, "labels": analysis.display_labels(ids, names), "notes": notes, "cards": people_cards,
             "topics": in_topics, "taught": taught, "org": org, "tasks": tasks, "tone": tone[0] if tone else ""}
+
+
+@app.get("/api/messages/{mid}/formatted")
+def message_formatted(mid: str):
+    """The email as its sender formatted it, read from Gmail now and cleaned (D72). Nothing is stored."""
+    if not S.con.execute("SELECT 1 FROM messages WHERE mailbox_id=? AND gmail_message_id=?", (S.mailbox_id, mid)).fetchone():
+        raise HTTPException(404, "No such email")
+    if not S.adapter:
+        raise HTTPException(409, "Gmail is not connected. Connect it in Settings to see the formatted email.")
+    try:
+        out = mailhtml.view(_click(), mid)
+    except KeyError:
+        raise HTTPException(404, "This email is no longer in Gmail.")
+    except Exception as e:  # noqa: BLE001 — error type only: no email content in logs
+        logging.warning("formatted view failed: %s", type(e).__name__)
+        raise HTTPException(502, "Gmail did not answer. Try again in a moment.")
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+def _own_message(mid: str):
+    if not S.con.execute("SELECT 1 FROM messages WHERE mailbox_id=? AND gmail_message_id=?", (S.mailbox_id, mid)).fetchone():
+        raise HTTPException(404, "No such email")
+    if not S.adapter:
+        raise HTTPException(409, "Gmail is not connected. Connect it in Settings to open attachments.")
+
+
+@app.get("/api/messages/{mid}/attachments")
+def message_attachments(mid: str):
+    """The files attached to an email (R152). Saved at scan time; email saved earlier is read from Gmail once, then saved."""
+    have = attachments.load(S.con, S.mailbox_id, mid)
+    if have is not None:
+        return have
+    _own_message(mid)
+    try:
+        return attachments.read_and_save(S.con, _click(), S.mailbox_id, mid)
+    except KeyError:
+        raise HTTPException(404, "This email is no longer in Gmail.")
+    except GmailBusy:
+        raise HTTPException(503, "Gmail is busy right now. Try again in a minute.")
+    except Exception as e:  # noqa: BLE001 — error type only: no email content in logs
+        logging.warning("attachment list failed: %s", type(e).__name__)
+        raise HTTPException(502, "Gmail did not answer. Try again in a moment.")
+
+
+@app.get("/api/messages/{mid}/attachments/{part}")
+def message_attachment(mid: str, part: str, download: int = 0):
+    """One attached file, read from Gmail now, never stored. PDFs, pictures and plain text open in the tab; anything else
+    (HTML, SVG, Office files…) is downloaded, so no file ever runs as this app."""
+    _own_message(mid)
+    try:
+        name, mime, data = attachments.fetch(_click(), mid, part)
+    except KeyError:
+        raise HTTPException(404, "This file is no longer in Gmail.")
+    except GmailBusy:
+        raise HTTPException(503, "Gmail is busy right now. Try again in a minute.")
+    except Exception as e:  # noqa: BLE001
+        logging.warning("attachment read failed: %s", type(e).__name__)
+        raise HTTPException(502, "Gmail did not answer. Try again in a moment.")
+    inline = mime in attachments.INLINE and not download
+    ascii_name = re.sub(r'[^\x20-\x7e]|["\\]', "_", name) or "attachment"
+    disp = f"{'inline' if inline else 'attachment'}; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}"
+    return Response(data, media_type=mime if inline else "application/octet-stream",
+                    headers={"Content-Disposition": disp, "Cache-Control": "private, no-store",
+                             "X-Content-Type-Options": "nosniff"})
+
+
+@app.get("/api/messages/{mid}/attachments/{part}/view")
+def message_attachment_view(mid: str, part: str):
+    """Open a file online (R160). PDFs, pictures and text go to the file itself; Word, Excel, PowerPoint, CSV, HTML, an
+    attached email and other text are shown as a read-only page (CSP sandbox: no scripts, nothing from the web);
+    anything else gets a page with Download."""
+    _own_message(mid)
+    try:
+        name, mime, data = attachments.fetch(_click(), mid, part)
+    except KeyError:
+        raise HTTPException(404, "This file is no longer in Gmail.")
+    except GmailBusy:
+        raise HTTPException(503, "Gmail is busy right now. Try again in a minute.")
+    except Exception as e:  # noqa: BLE001
+        logging.warning("attachment read failed: %s", type(e).__name__)
+        raise HTTPException(502, "Gmail did not answer. Try again in a moment.")
+    base = f"/api/messages/{quote(mid)}/attachments/{quote(part)}"
+    if attachments.kind(name, mime) == "inline":
+        return Response(data, media_type=mime, headers={
+            "Content-Disposition": f"inline; filename*=UTF-8''{quote(name)}", "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff"})
+    try:
+        body = attachments.preview(name, mime, data)
+    except Exception as e:  # noqa: BLE001 — a damaged file: the page says it can't be shown
+        logging.warning("attachment preview failed: %s", type(e).__name__)
+        body = None
+    return Response(attachments.page(name, body, base + "?download=1"), media_type="text/html; charset=utf-8", headers={
+        "Content-Security-Policy": "sandbox allow-downloads allow-popups allow-popups-to-escape-sandbox; default-src 'none'; "
+                                   "style-src 'unsafe-inline'; img-src data:",
+        "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 @app.post("/api/actions/preview")
@@ -467,7 +739,7 @@ def post_preview(body: dict = Body(...)):
     if not items:
         raise HTTPException(400, "Nothing selected")
     try:
-        return actions.preview(S.con, S.adapter, S.mailbox_id, items, actor=S.my_emails[0])
+        return actions.preview(S.con, _click(), S.mailbox_id, items, actor=S.my_emails[0])
     except ValueError as e:
         raise HTTPException(400, str(e))
 
@@ -475,8 +747,23 @@ def post_preview(body: dict = Body(...)):
 @app.post("/api/actions/execute")
 def post_execute(body: dict = Body(...)):
     try:
-        return actions.execute(S.con, S.adapter, int(body["batch_id"]), body.get("confirm_token"),
+        return actions.execute(S.con, _click(), int(body["batch_id"]), body.get("confirm_token"),
                                lambda: S.live_writes_allowed, S.user_id, S.my_emails, bodies=body.get("bodies"))
+    except WritesNotAllowed as e:
+        raise HTTPException(403, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/actions/undo")
+def post_undo(body: dict = Body(...)):
+    """Undo (D78): `item_ids` (Activity) or `batch_id` (the Done message) — every item that ran. Never a sent email."""
+    ids = body.get("item_ids") or [r[0] for r in S.con.execute(
+        "SELECT id FROM action_items WHERE batch_id=? AND result='done' AND undone_at IS NULL", (int(body.get("batch_id") or 0),))]
+    if not ids:
+        raise HTTPException(400, "Nothing to undo")
+    try:
+        return {"items": actions.undo(S.con, _click(), ids, lambda: S.live_writes_allowed, S.user_id, S.my_emails)}
     except WritesNotAllowed as e:
         raise HTTPException(403, str(e))
     except ValueError as e:
@@ -491,13 +778,82 @@ def write_draft(body: dict = Body(...)):
     try:
         return drafts.write(S.con, S.user_id, S.mailbox_id, body.get("gmail_thread_id", ""), body.get("instruction"),
                             bool(body.get("reply_all")), tz=TZ, internal_domains=S.internal_domains, my_emails=S.my_emails,
-                            extra=[*(body.get("extra_to") or []), *(body.get("extra_cc") or [])])
+                            extra=[*(body.get("extra_to") or []), *(body.get("extra_cc") or [])], to=body.get("to"),
+                            mode=body.get("mode") or "improve")
     except LookupError as e:
         raise HTTPException(404, str(e))
     except ValueError as e:
         raise HTTPException(400, str(e))
     except RuntimeError as e:
         raise HTTPException(502, str(e))
+
+
+@app.post("/api/drafts/revise")
+def revise_draft(body: dict = Body(...)):
+    """Rewrite an AI draft from your comment (R198). The comment is kept so the writing guide can learn. Never sends."""
+    try:
+        return drafts.revise(S.con, S.user_id, S.mailbox_id, int(body.get("request_id") or 0), body.get("comment"),
+                             body.get("text"), tz=TZ, internal_domains=S.internal_domains, my_emails=S.my_emails,
+                             extra=[*(body.get("extra_to") or []), *(body.get("extra_cc") or [])], to=body.get("to"),
+                             reply_all=body.get("reply_all"), mode=body.get("mode"))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.post("/api/drafts/{rid}/final")
+def draft_final(rid: int, body: dict = Body(...)):
+    """The text you sent or saved as a Gmail draft (after your edits), so the writing guide can learn from the change.
+    With 5 new comments / edits, suggests guide changes by itself under the daily limit (never applies them)."""
+    try:
+        drafts.final(S.con, S.user_id, rid, body.get("text"), body.get("how"))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    try:
+        auto = writing_coach.maybe_auto(S.con, S.user_id)
+    except Exception:  # noqa: BLE001 - learning must never fail the send / save that already happened
+        logging.getLogger(__name__).warning("writing guide suggestions failed", exc_info=True)
+        auto = False
+    return {"ok": True, "suggested": auto}
+
+
+# ---------------- Writing guide (R198, D94) ----------------
+@app.get("/api/writing-guide")
+def get_writing_guide():
+    """The guide, open suggestions, and how many comments / edits wait to be learned from."""
+    return writing_coach.state(S.con, S.user_id)
+
+
+@app.put("/api/writing-guide")
+def put_writing_guide(body: dict = Body(...)):
+    playbook.save_page(S.con, S.user_id, playbook.GUIDE_KEY, body.get("body_md", ""), playbook.GUIDE_TITLE)
+    return writing_coach.state(S.con, S.user_id)
+
+
+@app.post("/api/writing-guide/suggest")
+def suggest_guide():
+    """Claude reads your new comments and edits and suggests guide changes. Nothing changes until you accept."""
+    try:
+        return writing_coach.suggest(S.con, S.user_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(502, str(e))
+
+
+@app.post("/api/writing-guide/suggestions/{sid}")
+def decide_guide(sid: int, body: dict = Body(...)):
+    try:
+        return writing_coach.decide(S.con, S.user_id, sid, bool(body.get("accept")), body.get("text"))
+    except LookupError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @app.delete("/api/settings/drafts")
@@ -511,13 +867,14 @@ def stop_drafts():
 
 @app.post("/api/send/preview")
 def preview_outgoing(body: dict = Body(...)):
-    """What Send would send, and to whom, read from Gmail now. Nothing goes out (D69)."""
+    """What Send would send, and to whom, read from Gmail now. Nothing goes out (D70)."""
     if not S.adapter:
         raise HTTPException(409, "Gmail is not connected. Settings > Connect Gmail.")
     try:
-        return sending.prepare(S.con, S.adapter, S.mailbox_id, body.get("gmail_thread_id", ""), body.get("parent_id", ""),
+        return sending.prepare(S.con, _click(), S.mailbox_id, body.get("gmail_thread_id", ""), body.get("parent_id", ""),
                                body.get("body"), bool(body.get("reply_all")), body.get("extra_to"), body.get("extra_cc"),
-                               actor=S.my_emails[0])
+                               actor=S.my_emails[0], to=body.get("to"),
+                               forward=bool(body.get("forward")), skip=body.get("skip"))
     except WritesNotAllowed as e:
         raise HTTPException(403, str(e))
     except ValueError as e:
@@ -526,11 +883,11 @@ def preview_outgoing(body: dict = Body(...)):
 
 @app.post("/api/send/approve")
 def approve_outgoing(body: dict = Body(...)):
-    """Sends the one email that was shown. Takes only its id and one-time token: the text cannot change here (D69)."""
+    """Sends the one email that was shown. Takes only its id and one-time token: the text cannot change here (D70)."""
     if not S.adapter:
         raise HTTPException(409, "Gmail is not connected. Settings > Connect Gmail.")
     try:
-        r = sending.approve(S.con, S.adapter, int(body.get("id") or 0), body.get("confirm_token"), S.user_id, S.my_emails)
+        r = sending.approve(S.con, _click(), int(body.get("id") or 0), body.get("confirm_token"), S.user_id, S.my_emails)
     except (WritesNotAllowed, ValueError) as e:
         raise HTTPException(403, str(e))
     S.insights_cache = {}
@@ -559,7 +916,7 @@ def stop_changes():
 @app.get("/api/activity")
 def activity():
     rows = S.con.execute(
-        "SELECT b.id batch, b.status, b.approved_at, ai.action, ai.target_ids, ai.result, ai.result_detail, ai.finished_at, t.subject "
+        "SELECT b.id batch, b.status, b.approved_at, ai.id item, ai.undone_at, ai.undo_detail, ai.action, ai.target_ids, ai.result, ai.result_detail, ai.finished_at, t.subject, t.gmail_thread_id "
         "FROM action_items ai JOIN action_batches b ON b.id=ai.batch_id JOIN threads t ON t.id=ai.thread_id "
         "WHERE b.approved_at IS NOT NULL ORDER BY ai.id DESC LIMIT 300").fetchall()
     both = [dict(r) for r in rows] + sending.history(S.con, S.mailbox_id)
@@ -584,6 +941,16 @@ def usage_tile():
 @app.get("/api/usage")
 def usage(days: int = 30, source: str | None = None):
     return ai_usage.summary(S.con, S.user_id, today(), days=days if days > 0 else None, source=source or None)
+
+
+@app.post("/api/usage/daily-limit")
+def usage_daily_limit(body: dict = Body(...)):
+    """{amount: 1} = automatic Claude calls stop for the day at $1; {amount: null} = back to the default (D86)."""
+    amt = body.get("amount")
+    try:
+        return {"daily_limit": ai_usage.set_daily_limit(S.con, S.user_id, None if amt in (None, "") else float(amt))}
+    except (TypeError, ValueError) as e:
+        raise HTTPException(400, str(e) if isinstance(e, ValueError) and "negative" in str(e) else "Type an amount in dollars, e.g. 1.")
 
 
 @app.post("/api/usage/credit")
@@ -661,6 +1028,7 @@ def put_insight_mark(body: dict = Body(...)):
 def orgs(kind: str | None = None, q: str | None = None):
     sql = ("SELECT o.*, COUNT(t.id) threads, MAX(t.latest_ms) last_ms, "
            "(SELECT subject FROM threads t2 WHERE t2.org_id=o.id AND t2.excluded IS NULL ORDER BY latest_ms DESC LIMIT 1) last_subject, "
+           "(SELECT gmail_thread_id FROM threads t2 WHERE t2.org_id=o.id AND t2.excluded IS NULL ORDER BY latest_ms DESC LIMIT 1) last_gid, "
            "(SELECT COUNT(*) FROM tasks k WHERE k.org_id=o.id AND k.status IN ('Open','Waiting')) open_tasks, "
            "(SELECT group_concat(domain) FROM org_domains d WHERE d.org_id=o.id) domains "
            "FROM organizations o LEFT JOIN threads t ON t.org_id=o.id AND t.excluded IS NULL WHERE o.user_id=? AND o.kind!='internal'")
@@ -718,6 +1086,29 @@ def org_site_refresh(oid: int):
     finally:
         con.close()
     return org_detail(oid)
+
+
+@app.get("/api/orgs-for-emails")
+def orgs_for_emails(emails: str = ""):
+    """Company of each address (a known person's company, else the email domain's), for the small logo on To / Cc,
+    and its colour: internal (us, purple), customer (green), other (yellow)."""
+    from .classify import FREEMAIL, domain
+    out = {}
+    for e in {x.strip().lower() for x in emails.split(",") if x.strip()}:
+        r = S.con.execute("SELECT o.id, o.name, o.kind FROM person_emails pe JOIN people p ON p.id=pe.person_id "
+                          "JOIN organizations o ON o.id=p.org_id WHERE lower(pe.email)=? AND p.user_id=? LIMIT 1",
+                          (e, S.user_id)).fetchone()
+        d = domain(e)
+        if not r and d and d not in FREEMAIL:
+            r = S.con.execute("SELECT o.id, o.name, o.kind FROM org_domains od JOIN organizations o ON o.id=od.org_id "
+                              "WHERE od.domain=? AND o.user_id=?", (d, S.user_id)).fetchone()
+        kind = "internal" if d in S.internal_domains or (r and r["kind"] == "internal") else \
+            "customer" if r and r["kind"] == "customer" else "other"
+        out[e] = {"kind": kind}
+        if r:
+            i = orgsite.info(S.con, r["id"], r["name"])
+            out[e].update(id=r["id"], name=i["display_name"], logo=i["logo"])
+    return out
 
 
 @app.get("/api/orgs/{oid}/logo")
@@ -811,10 +1202,12 @@ def org_detail(oid):
     if not o:
         raise HTTPException(404)
     people = [dict(r) for r in S.con.execute(
-        "SELECT p.id, p.name, p.key email, p.role, p.importance, p.notes, p.instructions, p.category, p.relationship, MAX(m.internal_ms) last_ms, COUNT(m.id) messages "
+        "SELECT p.id, p.name, p.key email, p.role, p.importance, p.active, p.notes, p.instructions, p.category, p.relationship, MAX(m.internal_ms) last_ms, COUNT(m.id) messages "
         "FROM people p LEFT JOIN messages m ON m.person_id=p.id WHERE p.org_id=? GROUP BY p.id ORDER BY last_ms DESC", (oid,))]
-    ths = S.con.execute("SELECT gmail_thread_id, subject, latest_ms, message_count FROM threads WHERE org_id=? AND excluded IS NULL "
-                        "ORDER BY latest_ms DESC", (oid,)).fetchall()
+    ths = S.con.execute("SELECT t.gmail_thread_id, t.subject, t.latest_ms, t.message_count, "
+                        "(SELECT CASE WHEN m.direction='out' THEN 'You' ELSE COALESCE(NULLIF(m.from_name,''), m.from_email) END "
+                        " FROM messages m WHERE m.thread_id=t.id AND m.direction IN ('in','out') ORDER BY m.internal_ms DESC LIMIT 1) last_from "
+                        "FROM threads t WHERE t.org_id=? AND t.excluded IS NULL ORDER BY t.latest_ms DESC", (oid,)).fetchall()
     years = defaultdict(list)
     for r in ths:
         years[dt.datetime.fromtimestamp(r["latest_ms"] / 1000, ZoneInfo(TZ)).year].append(dict(r))
@@ -834,6 +1227,106 @@ def _crm(fn, *a):
         return fn(S.con, S.user_id, *a)
     except crm.EditError as e:
         raise HTTPException(e.status, str(e))
+
+
+# ---------------- data sources (R214, D102) ----------------
+@app.get("/api/data-sources")
+def get_data_sources(q: str = "", gid: str | None = None, limit: int = 50):
+    """Search the library: every word must match (name weighs most). No words + a conversation: its own sources first."""
+    return datasources.search(S.con, S.user_id, S.mailbox_id, q, gid, max(1, min(limit, 500)))
+
+
+@app.get("/api/data-sources/keys")
+def get_data_source_keys():
+    """{url_key: id}: which links are kept already (the ＋ Source button on Links rows)."""
+    return datasources.keys(S.con, S.user_id)
+
+
+@app.get("/api/data-sources/{sid}")
+def get_data_source(sid: int):
+    return _crm(datasources.get, sid)
+
+
+@app.post("/api/data-sources")
+def add_data_source(body: dict = Body(...)):
+    """{url, name?, description?, gmail_thread_id?}: the conversation gives the email line around the link."""
+    try:
+        return datasources.save(S.con, S.user_id, S.mailbox_id, body)
+    except crm.EditError as e:
+        raise HTTPException(e.status, str(e))
+
+
+@app.patch("/api/data-sources/{sid}")
+def patch_data_source(sid: int, body: dict = Body(...)):
+    return _crm(datasources.update, sid, body)
+
+
+@app.delete("/api/data-sources/{sid}")
+def delete_data_source(sid: int):
+    return _crm(datasources.delete, sid)
+
+
+@app.post("/api/data-sources/{sid}/use")
+def use_data_source(sid: int, body: dict = Body(default={})):
+    """{gmail_thread_id?}: put into an email of that conversation (counted). Nothing is sent."""
+    return _crm(datasources.use, sid, (body or {}).get("gmail_thread_id"))
+
+
+@app.post("/api/data-sources/{sid}/describe")
+def describe_data_source(sid: int, body: dict = Body(default={})):
+    """Claude's search description (feature source_describe, Haiku). `auto`: only under the daily limit."""
+    if (body or {}).get("auto") and not ai_usage.auto_ok(S.con, S.user_id):
+        raise HTTPException(429, "Daily Claude limit reached")
+    try:
+        return datasources.describe(S.con, S.user_id, sid)
+    except crm.EditError as e:
+        raise HTTPException(e.status, str(e))
+    except Exception as e:  # noqa: BLE001 - Claude down / bad key: say so, keep the source
+        raise HTTPException(502, f"Claude did not answer: {type(e).__name__}")
+
+
+@app.get("/api/key-facts")
+def get_key_facts(person: int | None = None, org: int | None = None, topic: int | None = None):
+    """Key facts & links of a person, a company (R195) or a topic (R201), in the user's order. App state only."""
+    return _crm(keyfacts.items, person, org, topic)
+
+
+@app.post("/api/key-facts")
+def add_key_fact(body: dict = Body(...)):
+    """{person | org | topic, text, url?} or {person | org | topic, from_text} (a line of a Claude summary: the link is taken out)."""
+    return _crm(keyfacts.add, body)
+
+
+@app.patch("/api/key-facts/{fid}")
+def patch_key_fact(fid: int, body: dict = Body(...)):
+    """{text?, url?} or {move: -1 | 1}. Returns the whole list."""
+    return _crm(keyfacts.update, fid, body)
+
+
+@app.delete("/api/key-facts/{fid}")
+def delete_key_fact(fid: int):
+    return _crm(keyfacts.delete, fid)
+
+
+@app.get("/api/email-groups")
+def email_groups():
+    """Saved lists of addresses for a reply's To / Cc."""
+    return groups.all_groups(S.con, S.user_id)
+
+
+@app.post("/api/email-groups")
+def add_email_group(body: dict = Body(...)):
+    return _crm(groups.save, body)
+
+
+@app.put("/api/email-groups/{gid}")
+def put_email_group(gid: int, body: dict = Body(...)):
+    return _crm(groups.save, body, gid)
+
+
+@app.delete("/api/email-groups/{gid}")
+def delete_email_group(gid: int):
+    return _crm(groups.delete, gid)
 
 
 @app.patch("/api/orgs/{oid}")
@@ -896,8 +1389,8 @@ def _person_row(r):
 
 @app.get("/api/people")
 def people(q: str | None = None, importance: str | None = None, category: str | None = None, scope: str | None = None,
-           org_id: int | None = None, limit: int = 300):
-    sql = ("SELECT p.id, p.name, p.key email, p.role, p.importance, p.notes, p.category, p.relationship, p.phone, "
+           org_id: int | None = None, status: str | None = None, limit: int = 300):
+    sql = ("SELECT p.id, p.name, p.key email, p.role, p.importance, p.notes, p.active, p.category, p.relationship, p.phone, "
            "p.vip_set, p.vip_reason, p.linkedin_url, o.name org, o.id org_id, o.kind, MAX(m.internal_ms) last_ms, COUNT(DISTINCT m.thread_id) threads, "
            "(SELECT MIN(confirmed) FROM person_emails pe WHERE pe.person_id=p.id) confirmed "
            "FROM people p LEFT JOIN organizations o ON o.id=p.org_id LEFT JOIN messages m ON m.person_id=p.id WHERE p.user_id=?")
@@ -912,6 +1405,9 @@ def people(q: str | None = None, importance: str | None = None, category: str | 
     if org_id:
         sql += " AND p.org_id=?"
         args.append(org_id)
+    if status in ("active", "inactive"):           # R189
+        sql += " AND p.active=?"
+        args.append(1 if status == "active" else 0)
     sql += " GROUP BY p.id ORDER BY (p.importance='vip') DESC, last_ms DESC NULLS LAST"
     rows = [_person_row(r) for r in S.con.execute(sql, args)]
     if category:
@@ -945,7 +1441,7 @@ def people_stats_csv(period: str = "12m"):
 
 
 def person_detail(pid):
-    r = S.con.execute("SELECT p.id, p.name, p.key email, p.role, p.importance, p.notes, p.instructions, p.category, p.relationship, p.phone, "
+    r = S.con.execute("SELECT p.id, p.name, p.key email, p.role, p.importance, p.notes, p.instructions, p.active, p.category, p.relationship, p.phone, "
                       "p.updated_at, p.vip_set, p.vip_reason, p.linkedin_url, p.linkedin_src, o.name org, o.id org_id, o.kind FROM people p LEFT JOIN organizations o ON o.id=p.org_id "
                       "WHERE p.id=? AND p.user_id=?", (pid, S.user_id)).fetchone()
     if not r:
@@ -954,6 +1450,10 @@ def person_detail(pid):
     d["emails"] = [dict(x) for x in S.con.execute("SELECT email, confirmed FROM person_emails WHERE person_id=? ORDER BY email", (pid,))]
     if not d["linkedin_url"] and not d["linkedin_src"] and profiles.find_linkedin(S.con, S.user_id, pid):   # from their signature
         d["linkedin_url"], d["linkedin_src"] = S.con.execute("SELECT linkedin_url, linkedin_src FROM people WHERE id=?", (pid,)).fetchone()
+    if not d["internal"]:                                # what their signature says (quick: only newer mail is read, R180)
+        signatures.find(S.con, S.user_id, S.internal_domains, pid)
+        d["signature"] = signatures.get(S.con, pid)
+        d["phone_src"], d["role_src"] = S.con.execute("SELECT phone_src, role_src FROM people WHERE id=?", (pid,)).fetchone()
     d["linkedin_search"] = profiles.search_link(d["name"], d["org"])
     d["profile"] = profiles.latest(S.con, pid)
     d["ai_ready"] = bool(os.getenv("ANTHROPIC_API_KEY"))
@@ -981,6 +1481,10 @@ def patch_person(pid: int, body: dict = Body(...)):
         S.con.execute("UPDATE people SET vip_set=NULL WHERE id=? AND user_id=?", (pid, S.user_id))
         vip.apply(S.con, S.user_id, S.internal_domains)
         _rules_changed()
+    for f in ("phone", "role"):   # typed by hand: the signature never replaces it (empty = let the signature fill it again)
+        if f in body:
+            S.con.execute(f"UPDATE people SET {f}_src=? WHERE id=? AND user_id=?",
+                          ("user" if (body[f] or "").strip() else None, pid, S.user_id))
     if "linkedin_url" in body:   # typed by hand (empty = clear); a typed link is never overwritten by the app
         _crm(profiles.set_linkedin, pid, body.pop("linkedin_url"))
     _crm(crm.update_person, pid, body)
@@ -1021,6 +1525,30 @@ def post_person_profile(pid: int):
     return person_detail(pid)
 
 
+@app.get("/api/people/{pid}/brief")
+def get_person_brief(pid: int):
+    """The saved "what to know" summary of a person + how many of their conversations changed since. DB only (R180)."""
+    v = person_brief.view(S.con, S.user_id, pid)
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
+@app.post("/api/people/{pid}/brief")
+def post_person_brief(pid: int, body: dict | None = Body(None)):
+    """Update the person summary. {click: true} = the user asked; {first: true} = their page may write the first one by
+    itself under the daily limit. Otherwise only a saved summary is brought up to date."""
+    b = body or {}
+    try:
+        v = person_brief.update(S.con, S.user_id, pid, click=bool(b.get("click")), first=bool(b.get("first")))
+    except Exception as e:  # noqa: BLE001
+        logging.getLogger(__name__).warning("person summary failed: %s", type(e).__name__)
+        raise HTTPException(502, "Claude could not write the summary. Try again.")
+    if v is None:
+        raise HTTPException(404)
+    return v
+
+
 @app.get("/api/profiles/candidates")
 def profile_candidates(scope: str = "both"):
     """VIPs and / or leads (external) for a batch profile run; `fresh` = profiled in the last 90 days (skipped)."""
@@ -1032,10 +1560,57 @@ def profile_candidates(scope: str = "both"):
 # ---------------- tasks ----------------
 @app.get("/api/tasks")
 def tasks():
-    return [dict(r) for r in S.con.execute(
-        "SELECT k.*, o.name org, t.gmail_thread_id, t.subject thread_subject FROM tasks k LEFT JOIN organizations o ON o.id=k.org_id "
+    tasklink.merge_duplicates(S.con, S.user_id)          # open tasks of one conversation shown once
+    rows = [dict(r) for r in S.con.execute(
+        "SELECT k.*, o.name org, t.gmail_thread_id, t.subject thread_subject, t.latest_ms thread_last_ms FROM tasks k LEFT JOIN organizations o ON o.id=k.org_id "
         "LEFT JOIN threads t ON t.id=k.thread_id WHERE k.user_id=? ORDER BY CASE status WHEN 'Open' THEN 0 WHEN 'Waiting' THEN 1 ELSE 2 END, "
         "priority, due_date", (S.user_id,))]
+    own = defaultdict(list)          # topics of tasks with no email (R170); a task with an email shows its conversation's
+    for r in S.con.execute("SELECT tt.task_id, t.id, t.key, t.title, t.icon FROM task_topics tt JOIN topics t ON t.id=tt.topic_id "
+                           "WHERE t.user_id=? ORDER BY t.title", (S.user_id,)):
+        own[r["task_id"]].append({"id": r["id"], "key": r["key"], "title": r["title"], "icon": r["icon"]})
+    for k in rows:
+        k["topics"] = own.get(k["id"], [])
+    return rows
+
+
+@app.post("/api/tasks/{kid}/topics")
+def task_topic(kid: int, body: dict = Body(...)):
+    """Add a task to a topic (`key`, or a new one: `title` + optional `category`, `icon`, `words`), or take it out (`remove`).
+    A task with an email: its conversation goes into the topic, as Add to topic on the email. A task with no email:
+    the topic is kept on the task (task_topics). App only, never Gmail."""
+    k = S.con.execute("SELECT k.id, t.gmail_thread_id gid FROM tasks k LEFT JOIN threads t ON t.id=k.thread_id "
+                      "WHERE k.id=? AND k.user_id=?", (kid, S.user_id)).fetchone()
+    if not k:
+        raise HTTPException(404, "No such task")
+    if body.get("key"):
+        t = _topic(body["key"])
+    else:
+        title = (body.get("title") or "").strip()
+        if not title:
+            raise HTTPException(400, "Pick a topic or give a new one a name")
+        have = topics.find_key(S.con, S.user_id, title)      # a taken name adds to that topic; its words stay
+        if have:
+            t = _topic(have)
+        else:
+            r = topics.learn(S.con, S.user_id, S.mailbox_id, title, (body.get("words") or "").strip(), use_ai=False,
+                             pin=[k["gid"]] if k["gid"] else ())
+            if not r["ok"]:
+                raise HTTPException(404, r["detail"])
+            t = r["topic"]
+            if body.get("category"):
+                S.con.execute("UPDATE topics SET category=? WHERE id=?", (body["category"], t["id"]))
+            if body.get("icon"):
+                S.con.execute("UPDATE topics SET icon=? WHERE id=?", (_icon(body["icon"]), t["id"]))
+    if k["gid"]:
+        S.con.execute("INSERT INTO topic_threads(topic_id,gmail_thread_id,excluded) VALUES (?,?,?) "
+                      "ON CONFLICT(topic_id,gmail_thread_id) DO UPDATE SET excluded=excluded.excluded",
+                      (t["id"], k["gid"], 1 if body.get("remove") else 0))
+    elif body.get("remove"):
+        S.con.execute("DELETE FROM task_topics WHERE task_id=? AND topic_id=?", (kid, t["id"]))
+    else:
+        S.con.execute("INSERT OR IGNORE INTO task_topics(task_id,topic_id) VALUES (?,?)", (kid, t["id"]))
+    return {"topic": {"id": t["id"], "key": t["key"], "title": t["title"]}, "gmail_thread_id": k["gid"]}
 
 
 @app.post("/api/tasks")
@@ -1047,6 +1622,12 @@ def create_task(body: dict = Body(...)):
                           (S.mailbox_id, body["gmail_thread_id"])).fetchone()
         if r:
             tid, oid = r
+    open_task = tasklink.find_open(S.con, S.user_id, tid)
+    if open_task:          # one open task per conversation: update it, link it to the newest thread
+        kid = tasklink.update(S.con, open_task, thread_id=tid, source_message_id=body.get("source_message_id"), title=body["title"],
+                              notes=body.get("notes"), priority=body.get("priority"), due_date=body.get("due_date"),
+                              owner=body.get("owner"))
+        return {"id": kid, "created": False, "updated": True}
     dedup = body.get("dedup_key") or f"manual:{body.get('gmail_thread_id')}:{body['title']}"
     cur = S.con.execute("INSERT OR IGNORE INTO tasks(user_id,thread_id,source_message_id,org_id,title,next_action,priority,owner,due_date,"
                         "waiting_on,status,notes,dedup_key) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -1061,10 +1642,13 @@ def create_task(body: dict = Body(...)):
 
 @app.patch("/api/tasks/{kid}")
 def patch_task(kid: int, body: dict = Body(...)):
-    for f in ("title", "next_action", "priority", "owner", "due_date", "waiting_on", "status", "notes"):
+    for f in ("title", "next_action", "priority", "owner", "due_date", "waiting_on", "status", "notes", "move_handled"):
         if f in body:
+            v = (body[f] or None) if f == "due_date" else int(bool(body[f])) if f == "move_handled" else body[f]
             S.con.execute(f"UPDATE tasks SET {f}=?, updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=? AND user_id=?",
-                          ((body[f] or None) if f == "due_date" else body[f], kid, S.user_id))   # cleared date = no date, not ''
+                          (v, kid, S.user_id))   # cleared date = no date, not ''; move_handled 0/1 (R154)
+    if "status" in body:
+        reminders.task_status(S.con, S.user_id, kid, body["status"])   # Done closes its reminder (R211)
     return dict(S.con.execute("SELECT * FROM tasks WHERE id=?", (kid,)).fetchone())
 
 
@@ -1076,6 +1660,12 @@ def get_home():
     charges.find(S.con, S.mailbox_id, S.user_id)
     me = S.con.execute("SELECT email FROM mailboxes WHERE id=?", (S.mailbox_id,)).fetchone()
     return home.build(S.con, S.user_id, S.mailbox_id, today(), _tz(), S.internal_domains, me[0] if me else None)
+
+
+@app.get("/api/home/momentum")
+def get_home_momentum():
+    """Home momentum charts: per day new / closed / open items (open tasks + conversations waiting for me, counted once)."""
+    return home.momentum(S.con, S.user_id, S.mailbox_id, today(), _tz())
 
 
 @app.get("/api/home/stats")
@@ -1161,9 +1751,10 @@ def reminder_skip(rid: int):
 
 
 # ---------------- search ----------------
-FILTERS = re.compile(r"\b(from|account|before|after):(\S+)")
+FILTERS = re.compile(r"\b(from|to|account|customer|before|after):(\S+)", re.I)
 
 
+SEARCH_DATE_POOL = 60     # Search "Newest first" (smart / meaning): how many best matches are put in date order
 SEMANTIC_MAX_DISTANCE = float(os.getenv("SEMANTIC_MAX_DISTANCE", "0.55"))   # cosine; farther = not about this
 COLS = "m.gmail_message_id, t.gmail_thread_id, t.subject, m.from_name, m.internal_ms, o.name org"
 JOINS = "JOIN threads t ON t.id=m.thread_id LEFT JOIN organizations o ON o.id=t.org_id"
@@ -1174,9 +1765,14 @@ def _search_filters(filt):
     if "from" in filt:
         sql += " AND (m.from_email LIKE ? OR m.from_name LIKE ?)"
         args += [f"%{filt['from']}%"] * 2
-    if "account" in filt:
-        sql += " AND o.name LIKE ?"
-        args.append(f"%{filt['account']}%")
+    if "to" in filt:                                   # To or Cc (the autocomplete puts the address in)
+        sql += " AND (m.to_emails LIKE ? OR m.cc_emails LIKE ?)"
+        args += [f"%{filt['to']}%"] * 2
+    for k in ("account", "customer"):                   # company name or one of its email domains (R238)
+        if k in filt:
+            v = filt[k].lstrip("@")
+            sql += " AND (o.name LIKE ? OR t.org_id IN (SELECT org_id FROM org_domains WHERE domain LIKE ?))"
+            args += [f"%{v.replace('_', ' ')}%", f"%{v}%"]
     for k, op in (("after", ">="), ("before", "<")):
         if k in filt:
             d = dt.date.fromisoformat(filt[k].replace("/", "-"))
@@ -1196,33 +1792,121 @@ def _per_thread(rows, limit):
     return out
 
 
+_TRACKING_HOSTS = re.compile(r"hubspotemail|bitly|ls-intel|bounce|sendgrid|mcsv|mailchimp|amazonses|mandrill|sparkpost|"
+                             r"mailgun|rsgsv|ctct|exacttarget|msgfocus|emarsys", re.I)
+
+
+def _machine_address(email: str) -> bool:
+    """Bounce / tracking addresses (VERP like 1axc…-zoharp=orcanos.com@bf04.na2.hubspotemail.net) -> not a person."""
+    local, _, domain = (email or "").partition("@")
+    return ("=" in local or len(local) > 30 or bool(re.search(r"\d{5,}", domain))
+            or bool(_TRACKING_HOSTS.search(domain)) or bool(re.search(r"[a-z]*\d[a-z\d]*\d[a-z\d]{10,}", local, re.I)))
+
+
+@app.get("/api/search/suggest")
+def search_suggest(field: str, q: str = "", limit: int = 8):
+    """Search box autocomplete (R238): from: / to: -> people by name or address (most mail first); customer: / account:
+    -> companies by name or email domain. `value` is what goes after the colon (an address, or a domain)."""
+    term = q.strip().lstrip('@').lower()
+    like = f"%{term}%"
+    if field in ("from", "to"):
+        rows = S.con.execute(
+            "SELECT p.name, pe.email, o.name org, (SELECT COUNT(*) FROM messages m WHERE m.person_id=p.id) n "
+            "FROM people p JOIN person_emails pe ON pe.person_id=p.id LEFT JOIN organizations o ON o.id=p.org_id "
+            "WHERE p.user_id=? AND (p.name LIKE ? OR pe.email LIKE ?) ORDER BY n DESC, p.name LIMIT 400",
+            (S.user_id, like, like)).fetchall()
+        rows = [r for r in rows if not _machine_address(r["email"])]
+
+        def starts(r):  # the name or the address starts with what was typed -> first
+            words = [*(r["name"] or "").lower().split(), r["email"].lower()]
+            return 0 if any(w.startswith(term) for w in words) else 1
+        rows.sort(key=lambda r: (starts(r), -r["n"]))
+        return [{"label": r["name"] or r["email"], "value": r["email"], "meta": r["email"] + (f" · {r['org']}" if r["org"] else "")}
+                for r in rows[:limit]]
+    if field in ("customer", "account"):
+        rows = S.con.execute(
+            "SELECT o.name, o.kind, (SELECT group_concat(domain, ', ') FROM org_domains d WHERE d.org_id=o.id) domains, "
+            "(SELECT COUNT(*) FROM threads t WHERE t.org_id=o.id) n FROM organizations o WHERE o.user_id=? AND o.kind!='internal' "
+            "AND (o.name LIKE ? OR o.id IN (SELECT org_id FROM org_domains WHERE domain LIKE ?)) ORDER BY n DESC, o.name LIMIT ?",
+            (S.user_id, like, like, limit)).fetchall()
+        return [{"label": r["name"], "value": (r["domains"] or "").split(", ")[0] or r["name"].replace(" ", "_"),
+                 "meta": " · ".join(x for x in (r["domains"], r["kind"] if r["kind"] != "unknown" else None) if x)} for r in rows]
+    raise HTTPException(400, "field must be from, to, customer or account")
+
+
 @app.get("/api/search")
-def search(q: str, mode: str = "smart", limit: int = 30):
-    """smart = words (any, prefix) + meaning, merged per conversation; exact = every word; meaning = by meaning only."""
-    filt = dict(FILTERS.findall(q))
-    words = [w for w in re.findall(r"[\w@.-]+", FILTERS.sub(" ", q)) if len(w) > 1]
+def search(q: str, mode: str = "smart", limit: int = 30, sort: str = "best", ask: str = "off"):
+    """smart = words (any, prefix) + meaning, merged per conversation; exact = every word; meaning = by meaning only.
+    sort=best: best match first. sort=date: newest first — exact = the newest conversations with every word; smart /
+    meaning = the best SEARCH_DATE_POOL matches (relevance still picks them, so loose OR words don't flood in), newest first.
+    ask=local|ai (R238): read q as a question first (smartsearch) — names, type, dates, direction become filters and
+    the rest is searched inside them. Every answer carries `cost` (this search) and `today` (AI search spend today)."""
+    by_date = sort == "date"
+    if by_date and mode != "exact":
+        limit = max(limit, SEARCH_DATE_POOL)
+    filt = {k.lower(): v for k, v in FILTERS.findall(q)}
+    plan = None
+    if ask in ("local", "ai") and FILTERS.sub(" ", q).strip():
+        plan = smartsearch.read(S.con, S.user_id, FILTERS.sub(" ", q), ask, today())
+        about_words = [w for w in re.findall(r"[\w@.-]+", plan["about"]) if len(w) > 1]
+        words = about_words if mode == "exact" else list(dict.fromkeys([*about_words, *plan["keywords"]]))
+        meaning_q = plan["about"] or " ".join(words)
+    else:
+        words = [w for w in re.findall(r"[\w@.-]+", FILTERS.sub(" ", q)) if len(w) > 1]
+        meaning_q = None
     sem_on = semantic.enabled(S.con, S.user_id) and S.embedder is not None
     if mode == "meaning" and not sem_on:
         mode = "smart"          # meaning is off or not ready: word matches instead
-    info = {"mode": mode, "semantic": sem_on, "index": semantic.counts(S.con, S.mailbox_id) if sem_on else None}
-    if not words and not filt:
+    cost = (plan or {}).pop("cost", None) or {"engine": "off", "usd": 0.0}
+    info = {"mode": mode, "semantic": sem_on, "index": semantic.counts(S.con, S.mailbox_id) if sem_on else None,
+            "plan": plan, "cost": cost, "today": smartsearch.today_spend(S.con, S.user_id)}
+    if not words and not filt and not smartsearch.has_filter(plan):
         return {"results": [], **info}
     stop = {"what", "did", "we", "the", "a", "an", "about", "to", "of", "and", "is", "for", "on", "in", "with", "who", "how", "when"}
     terms = [w for w in words if w.lower() not in stop] or words
     fsql, fargs = _search_filters(filt)
+    if plan:
+        psql, pargs = smartsearch.filter_sql(plan, TZ)
+        fsql, fargs = fsql + psql, fargs + pargs
+    if not terms:               # only filters ("all mail from Halden last month"): newest first
+        rows = S.con.execute(f"SELECT {COLS}, m.snippet snip FROM messages m {JOINS} WHERE m.mailbox_id=? "
+                             f"AND m.direction!='draft'{fsql} ORDER BY m.internal_ms DESC LIMIT ?",
+                             [S.mailbox_id, *fargs, limit * 3]).fetchall()
+        return {"results": [{**r, "match": "filter"} for r in _per_thread(rows, limit)], "query": "", "fixed": {},
+                "sort": "date", **info}
+    extra, fixed = spelling.expand(S.con, terms) if mode != "meaning" else ({}, {})
+    q_ = lambda w: '"' + w.replace('"', "") + '"'
+
+    def run_kw(fts):
+        # bm25 weights: subject 4, body 1, sender name 3 (R232) — a word in the subject or the sender counts more
+        sql = (f"SELECT {COLS}, snippet(messages_fts, 1, '[', ']', ' … ', 18) snip, bm25(messages_fts, 4.0, 1.0, 3.0) rank "
+               f"FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid {JOINS} "
+               f"WHERE messages_fts MATCH ? AND m.mailbox_id=?{fsql} "
+               f"ORDER BY {'m.internal_ms DESC' if by_date and mode == 'exact' else 'rank'} LIMIT ?")
+        return _per_thread(S.con.execute(sql, [fts, S.mailbox_id, *fargs, limit * 3]), limit)
+
     kw, fts = [], ""
     if mode != "meaning" and terms:
         if mode == "exact":
-            fts = " ".join('"' + w.replace('"', "") + '"' for w in terms)
+            fts = " ".join(q_(w) for w in terms)
+            kw = run_kw(fts)
+            if not kw and extra:      # nothing with every word as typed: try the spelling fixes (each word: typed OR fix)
+                fts = " ".join("(" + " OR ".join(q_(x) for x in [w, *extra.get(w, [])]) + ")" for w in terms)
+                kw = run_kw(fts)
+            else:
+                fixed = {}
         else:
-            fts = " OR ".join('"' + w.replace('"', "") + '"*' for w in terms)
-        sql = (f"SELECT {COLS}, snippet(messages_fts, 1, '[', ']', ' … ', 18) snip, bm25(messages_fts) rank "
-               f"FROM messages_fts JOIN messages m ON m.id=messages_fts.rowid {JOINS} "
-               f"WHERE messages_fts MATCH ? AND m.mailbox_id=?{fsql} ORDER BY rank LIMIT ?")
-        kw = _per_thread(S.con.execute(sql, [fts, S.mailbox_id, *fargs, limit * 3]), limit)
+            fts = " OR ".join(q_(x) + "*" for w in terms for x in [w, *extra.get(w, [])])
+            kw = run_kw(fts)
     sem = []
     if mode in ("smart", "meaning") and sem_on and words:
-        near = semantic.nearest(S.con, S.embedder, S.mailbox_id, " ".join(words), k=200 if filt else limit * 4)
+        mq = meaning_q or " ".join(fixed.get(w, w) for w in words)
+        ids = S.con.execute(f"SELECT m.id FROM messages m {JOINS} WHERE m.mailbox_id=?{fsql} LIMIT 60001",
+                            [S.mailbox_id, *fargs]).fetchall() if fsql else None
+        if ids is not None and len(ids) <= 60000:      # filtered: measure every email inside the filter (R238)
+            near = semantic.nearest_in(S.con, S.embedder, [r[0] for r in ids], mq, k=limit * 4)
+        else:
+            near = semantic.nearest(S.con, S.embedder, S.mailbox_id, mq, k=200 if fsql else limit * 4)
         cap = SEMANTIC_MAX_DISTANCE if mode == "smart" else SEMANTIC_MAX_DISTANCE + 0.15
         near = [(mid, d) for mid, d in near if d <= cap]
         if near:
@@ -1247,7 +1931,24 @@ def search(q: str, mode: str = "smart", limit: int = 30):
                 how[r["gmail_thread_id"]].add(name)
         order = sorted(score, key=lambda t: -score[t])[:limit]
         out = [{**best[t], "match": "both" if len(how[t]) == 2 else next(iter(how[t]))} for t in order]
-    return {"results": out, "query": fts, **info}
+    if by_date:
+        out.sort(key=lambda r: -(r["internal_ms"] or 0))
+    return {"results": out, "query": fts, "fixed": fixed, "sort": "date" if by_date else "best", **info}
+
+
+@app.get("/api/settings/models")
+def get_models():
+    """Which Claude model each feature uses (D81)."""
+    return models.status(S.con, S.user_id)
+
+
+@app.post("/api/settings/models")
+def set_models(body: dict = Body(...)):
+    """{feature: model_id | "default"} or {"all": model_id}. Takes effect on the next Claude call."""
+    try:
+        return models.save(S.con, S.user_id, body)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @app.post("/api/settings/semantic")
@@ -1279,24 +1980,23 @@ def get_playbook():
 
 @app.put("/api/playbook/pages/{key}")
 def put_page(key: str, body: dict = Body(...)):
-    p = S.con.execute("SELECT id, version, body_md FROM playbook_pages WHERE user_id=? AND key=?", (S.user_id, key)).fetchone()
-    if p:
-        S.con.execute("INSERT INTO playbook_revisions(page_id,version,body_md) VALUES (?,?,?)", (p[0], p[1], p[2]))
-        S.con.execute("UPDATE playbook_pages SET body_md=?, title=COALESCE(?,title), version=version+1, "
-                      "updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') WHERE id=?", (body.get("body_md", ""), body.get("title"), p[0]))
-    else:
-        S.con.execute("INSERT INTO playbook_pages(user_id,key,title,kind,body_md) VALUES (?,?,?,?,?)",
-                      (S.user_id, key, body.get("title", key), body.get("kind", "general"), body.get("body_md", "")))
+    kind = body.get("kind", "general")
+    if kind not in ("tone", "treatment", "spam", "people", "general"):
+        raise HTTPException(400, "Unknown kind of page.")
+    playbook.save_page(S.con, S.user_id, key, body.get("body_md", ""), body.get("title"), kind)
     return get_playbook()
 
 
 @app.post("/api/playbook/rules")
 def add_rule(body: dict = Body(...)):
-    if body.get("match_type") not in ("email", "domain", "subject") or body.get("treatment") not in (
-            "junk", "keep", "important", "handled", "trash") or not body.get("pattern", "").strip():
+    mt = body.get("match_type")
+    pat = playbook.clean_pattern(mt, body.get("pattern", ""))
+    if mt not in ("email", "domain", "subject", "text") or body.get("treatment") not in (
+            "junk", "keep", "important", "handled", "trash") or not pat:
         raise HTTPException(400, "match_type, pattern and treatment are required")
-    S.con.execute("INSERT OR REPLACE INTO sender_rules(user_id,match_type,pattern,treatment,note) VALUES (?,?,?,?,?)",
-                  (S.user_id, body["match_type"], body["pattern"].strip().lower(), body["treatment"], body.get("note")))
+    sender = playbook.clean_sender(body.get("sender") or "") if mt == "text" else ""
+    S.con.execute("INSERT OR REPLACE INTO sender_rules(user_id,match_type,pattern,treatment,note,sender) VALUES (?,?,?,?,?,?)",
+                  (S.user_id, mt, pat, body["treatment"], body.get("note"), sender))
     _rules_changed()
     return get_playbook()
 
@@ -1362,6 +2062,15 @@ def add_instruction(body: dict = Body(...)):
     _assistant(assistant.add, body.get("text"), body.get("engine", "auto"))
     run = _assistant_run("instruction")
     return {**get_assistant(), "run": run}
+
+
+@app.post("/api/assistant/rule")
+def add_card_rule(body: dict = Body(...)):
+    """A rule made on a Review card (From / Subject → priority, owner, task, Review step). Followed at once on recent mail."""
+    iid = _assistant(assistant.rule_from_card, body)
+    run = _assistant_run("instruction")
+    r = S.con.execute("SELECT text, plan FROM assistant_instructions WHERE id=?", (iid,)).fetchone()
+    return {"id": iid, "text": r["text"], "said": json.loads(r["plan"])["said"], "run": run}
 
 
 @app.patch("/api/assistant/instructions/{iid}")
@@ -1473,11 +2182,12 @@ def import_rules(body: dict = Body(...)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     if body.get("apply"):
-        for mt, pat, tr, note in rules:
-            S.con.execute("INSERT OR REPLACE INTO sender_rules(user_id,match_type,pattern,treatment,note) VALUES (?,?,?,?,?)",
-                          (S.user_id, mt, pat.lower(), tr, note))
+        for mt, pat, tr, note, sender in rules:
+            S.con.execute("INSERT OR REPLACE INTO sender_rules(user_id,match_type,pattern,treatment,note,sender) VALUES (?,?,?,?,?,?)",
+                          (S.user_id, mt, pat, tr, note, sender))
         _rules_changed()
-    return {"rules": [dict(zip(("match_type", "pattern", "treatment", "note"), r)) for r in rules], "applied": bool(body.get("apply"))}
+    return {"rules": [dict(zip(("match_type", "pattern", "treatment", "note", "sender"), r)) for r in rules],
+            "applied": bool(body.get("apply"))}
 
 
 # ---------------- learned topics ----------------
@@ -1491,7 +2201,7 @@ def _topic(key):
 @app.get("/api/topics")
 def list_topics():
     out = []
-    for r in S.con.execute("SELECT id, key, title, query, category, engine, learned_at, last_message_ms, version FROM topics "
+    for r in S.con.execute("SELECT id, key, title, query, category, icon, engine, learned_at, last_message_ms, version FROM topics "
                            "WHERE user_id=? ORDER BY COALESCE(category,'~'), title", (S.user_id,)):
         t = dict(r)
         rows = topics.topic_rows(S.con, S.mailbox_id, t)
@@ -1520,7 +2230,20 @@ def get_topic(key: str):
     t["revisions"] = [dict(r) for r in S.con.execute("SELECT version, learned_at FROM topic_revisions WHERE topic_id=? "
                                                      "ORDER BY version DESC", (t["id"],))]
     t["analyses"] = [dict(r) for r in S.con.execute("SELECT * FROM topic_analyses WHERE topic_id=? ORDER BY id DESC", (t["id"],))]
+    t["tasks"] = _topic_tasks(t["id"], {r["gmail_thread_id"] for r in rows})
     return t
+
+
+def _topic_tasks(topic_id, gids):
+    """Tasks of a topic (R170): added to it with no email (task_topics), or on a conversation in it. Open first."""
+    gids = list(gids)
+    q = ",".join("?" * len(gids)) or "NULL"
+    return [dict(r) for r in S.con.execute(
+        "SELECT k.id, k.title, k.status, k.priority, k.due_date, k.owner, t.gmail_thread_id, t.subject thread_subject FROM tasks k "
+        "LEFT JOIN threads t ON t.id=k.thread_id WHERE k.user_id=? AND k.status!='Canceled' AND "
+        f"(k.id IN (SELECT task_id FROM task_topics WHERE topic_id=?) OR t.gmail_thread_id IN ({q})) "
+        "ORDER BY CASE k.status WHEN 'Open' THEN 0 WHEN 'Waiting' THEN 1 ELSE 2 END, k.priority, k.due_date",
+        (S.user_id, topic_id, *gids))]
 
 
 @app.post("/api/topics/learn")
@@ -1532,6 +2255,13 @@ def learn_topic(body: dict = Body(...)):
         raise HTTPException(400, "Give the topic a name")
     if body.get("create") and topics.find_key(S.con, S.user_id, title):      # Topics → Create never overwrites a topic
         raise HTTPException(409, "A topic with this name already exists")
+    have = topics.find_key(S.con, S.user_id, title) if body.get("add_if_exists") else None
+    if have:                       # Add to topic → New topic with a taken name: add there, its words and category stay
+        t = _topic(have)
+        for g in body.get("threads") or ():
+            S.con.execute("INSERT INTO topic_threads(topic_id,gmail_thread_id,excluded) VALUES (?,?,0) "
+                          "ON CONFLICT(topic_id,gmail_thread_id) DO UPDATE SET excluded=0", (t["id"], g))
+        return {"ok": True, "topic": t, "warning": None, "existed": True}
     query = body.get("query")
     if not (query or "").strip():
         # No words: an existing topic keeps its own (a "new" topic with a taken name must not wipe them; Remove word
@@ -1546,12 +2276,30 @@ def learn_topic(body: dict = Body(...)):
     if body.get("category") is not None:
         S.con.execute("UPDATE topics SET category=? WHERE id=?", (body["category"] or None, r["topic"]["id"]))
         r["topic"]["category"] = body["category"] or None
+    if body.get("icon") is not None:
+        S.con.execute("UPDATE topics SET icon=? WHERE id=?", (_icon(body["icon"]), r["topic"]["id"]))
+        r["topic"]["icon"] = _icon(body["icon"])
+    return r
+
+
+def _icon(v):
+    """A topic icon: one short emoji, or None for no icon."""
+    v = (v or "").strip()
+    return v[:16] or None
+
+
+@app.post("/api/topics/brief")
+def write_topic_brief(body: dict = Body(...)):
+    """Second half of Add to topic → Create: the topic is saved, Claude writes its brief (by id: a rename may happen meanwhile)."""
+    r = topics.write_brief(S.con, S.user_id, S.mailbox_id, body.get("id"))
+    if not r["ok"]:
+        raise HTTPException(502, r["detail"])
     return r
 
 
 @app.put("/api/topics/{key}")
 def edit_topic(key: str, body: dict = Body(...)):
-    """Edit the brief (versioned), the category, what to look for, or the name (`title`)."""
+    """Edit the brief (versioned), the category, the icon, what to look for, the instructions, or the name (`title`)."""
     t = _topic(key)
     if "title" in body:
         title = (body.get("title") or "").strip()
@@ -1568,8 +2316,15 @@ def edit_topic(key: str, body: dict = Body(...)):
         S.con.execute("UPDATE topics SET brief_md=?, engine='edited', version=version+1 WHERE id=?", (body["brief_md"], t["id"]))
     if "category" in body:
         S.con.execute("UPDATE topics SET category=? WHERE id=?", (body["category"] or None, t["id"]))
+    if "icon" in body:
+        S.con.execute("UPDATE topics SET icon=? WHERE id=?", (_icon(body["icon"]), t["id"]))
     if "query" in body:
         S.con.execute("UPDATE topics SET query=? WHERE id=?", ((body["query"] or "").strip(), t["id"]))
+    if "instructions" in body:        # what the AI arranges for this topic (R201); used at the next Learn again
+        text = (body.get("instructions") or "").strip()
+        if len(text) > 3000:
+            raise HTTPException(400, "Keep the instructions under 3,000 characters")
+        S.con.execute("UPDATE topics SET instructions=? WHERE id=?", (text or None, t["id"]))
     return get_topic(key)
 
 
@@ -1761,6 +2516,39 @@ def analyze_topic(key: str, body: dict = Body(...)):
     except RuntimeError as e:
         raise HTTPException(409, str(e))
     return a
+
+
+@app.post("/api/topics/{key}/analyses/{aid}/facts")
+def analysis_facts(key: str, aid: int, body: dict = Body(default={})):
+    """Candidate Key facts lines from one AI wizard result (R202). Nothing is saved: the user ticks lines and keeps them
+    with POST /api/key-facts. Claude when a key is set (a short paid call, on click), else the bullets / table rows."""
+    t = _topic(key)
+    a = S.con.execute("SELECT * FROM topic_analyses WHERE id=? AND topic_id=?", (aid, t["id"])).fetchone()
+    if not a:
+        raise HTTPException(404, "No such analysis")
+    kept = [f["text"] for f in keyfacts.items(S.con, S.user_id, topic=t["id"])]
+    ai = bool(os.getenv("ANTHROPIC_API_KEY")) and not body.get("plain")
+    try:
+        return topic_extract.suggest(S.con, S.user_id, t, dict(a), use_ai=ai, kept=kept)
+    except Exception as e:  # noqa: BLE001 — the plain lines still help; say why
+        r = topic_extract.suggest(S.con, S.user_id, t, dict(a), use_ai=False, kept=kept)
+        r["warning"] = f"Claude did not answer ({type(e).__name__}); showing the lines of the analysis."
+        return r
+
+
+@app.post("/api/topics/{key}/analyses/{aid}/questions")
+def analysis_questions(key: str, aid: int):
+    """The headings of the prompt used become the topic's Ask the AI lines (R202), added to the ones already there."""
+    t = _topic(key)
+    a = S.con.execute("SELECT prompt_body FROM topic_analyses WHERE id=? AND topic_id=?", (aid, t["id"])).fetchone()
+    if not a:
+        raise HTTPException(404, "No such analysis")
+    have = [x for x in (t["instructions"] or "").splitlines() if x.strip()]
+    new = [q for q in topic_extract.questions(a[0]).splitlines() if q.casefold() not in {h.casefold() for h in have}]
+    if not have and not new:
+        raise HTTPException(400, "This prompt has no ## headings to turn into questions")
+    S.con.execute("UPDATE topics SET instructions=? WHERE id=?", ("\n".join(have + new)[:3000] or None, t["id"]))
+    return get_topic(key)
 
 
 @app.delete("/api/topics/{key}/analyses/{aid}")

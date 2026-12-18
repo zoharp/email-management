@@ -35,5 +35,7 @@ def test_conversation_in_several_topics(client):
     assert t["query"] == "invoice" and t["category"] == "Vendor"      # adding keeps the words and the category
     put(keys[0], remove=True)
     assert topics() == [keys[1]]
+    # Remove in Add to topic (R158): the labels map drops it too, so the dialog shows Add again
+    assert [t["key"] for t in client.get("/api/thread-topics").json()[gid]] == [keys[1]]
     put(keys[0])                                 # and it can come back
     assert topics() == sorted(keys)

@@ -43,14 +43,21 @@ def price_for(model: str) -> dict:
 SOURCES = {
     "summaries": "Review card summaries",
     "brief": "Conversation briefs",
+    "customer_brief": "Customer summaries",
+    "person_brief": "Person summaries",
+    "deal_brief": "Prospect deal summaries",
     "topic_brief": "Topic briefs",
     "wizard": "AI wizard",
+    "topic_facts": "Key facts from an analysis",
+    "source_describe": "Data source descriptions",
     "draft": "Reply drafts",
+    "coach": "Writing guide suggestions",
     "knowledge": "Knowledge pages",
     "reply_style": "How I reply (learn my style)",
     "orgsort": "Sort companies",
     "profile": "People profiles (web)",
     "assistant": "My assistant",
+    "search": "Search questions",
 }
 
 
@@ -123,6 +130,43 @@ def set_credit(con, user_id, amount) -> dict | None:
     return credit(con, user_id)
 
 
+# ---------------- daily limit for automatic calls (D85) ----------------
+# Calls the app makes by itself (card summaries, briefs on open, My assistant) stop for the day once today's spend
+# reaches the limit. What the user clicks (Summarize, Write the draft, Ask Claude, topic briefs) still runs.
+DAILY_LIMIT = 1.00
+
+
+def daily_limit(con, user_id) -> float:
+    r = con.execute("SELECT value FROM settings WHERE user_id IS ? AND key='ai_daily_limit_usd'", (user_id,)).fetchone()
+    try:
+        return max(0.0, float(r[0])) if r else DAILY_LIMIT
+    except ValueError:
+        return DAILY_LIMIT
+
+
+def set_daily_limit(con, user_id, amount) -> float:
+    """amount None = back to the default."""
+    if amount is None:
+        con.execute("DELETE FROM settings WHERE user_id=? AND key='ai_daily_limit_usd'", (user_id,))
+        return DAILY_LIMIT
+    amount = float(amount)
+    if amount < 0:
+        raise ValueError("The limit cannot be negative.")
+    con.execute("INSERT INTO settings(user_id,key,value) VALUES (?,'ai_daily_limit_usd',?) "
+                "ON CONFLICT(user_id,key) DO UPDATE SET value=excluded.value", (user_id, str(amount)))
+    return amount
+
+
+def spent_today(con, user_id, today: dt.date | None = None) -> float:
+    day = (today or dt.date.today()).isoformat()
+    return con.execute(f"SELECT COALESCE(SUM(cost_usd),0) FROM ai_usage WHERE user_id IS ? AND {DAY} >= ?", (user_id, day)).fetchone()[0]
+
+
+def auto_ok(con, user_id, today: dt.date | None = None) -> bool:
+    """May the app call Claude by itself now? False once today's spend (every feature) reaches the daily limit."""
+    return spent_today(con, user_id, today) < daily_limit(con, user_id)
+
+
 # ---------------- read-outs ----------------
 # Calls are stored in UTC; screens count days on this computer's clock, like main.today() (D60).
 DAY = "date(at,'localtime')"
@@ -138,7 +182,8 @@ def tile(con, user_id, today: dt.date) -> dict:
     """The side-menu tile: all-time total, this month, today, credit left."""
     u = "user_id IS ?"
     return {"total": _sum(con, u, (user_id,)), "month": _sum(con, f"{u} AND {DAY} >= ?", (user_id, today.replace(day=1).isoformat())),
-            "today": _sum(con, f"{u} AND {DAY} >= ?", (user_id, today.isoformat())), "credit": credit(con, user_id)}
+            "today": _sum(con, f"{u} AND {DAY} >= ?", (user_id, today.isoformat())), "credit": credit(con, user_id),
+            "daily_limit": daily_limit(con, user_id)}
 
 
 def summary(con, user_id, today: dt.date, days: int | None = 30, source: str | None = None) -> dict:

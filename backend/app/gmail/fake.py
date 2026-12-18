@@ -25,6 +25,8 @@ class FakeGmail:
         self.messages = {m["id"]: copy.deepcopy(m) for m in messages}
         self.drafts: dict[str, dict] = {}
         self.write_log: list[tuple] = []
+        self.sent_files: dict[str, list] = {}   # id of a sent email -> its attachments
+        self.attachments: dict[str, dict] = {}   # attachment id -> {data, size}
         self.history_id = 1000
         self.history_floor = 0            # test hook: cursors older than this have expired (like Gmail's ~1 week)
         self._ids = itertools.count(1)
@@ -55,6 +57,8 @@ class FakeGmail:
                 continue
             if "-in:spam" in query and "SPAM" in labels or "-in:trash" in query and "TRASH" in labels:
                 continue
+            if re.search(r"(^|\s)in:inbox", query) and "INBOX" not in labels:
+                continue
             if "DRAFT" in labels:
                 continue
             if msg["threadId"] not in seen:
@@ -67,6 +71,12 @@ class FakeGmail:
         if not msgs:
             raise KeyError(thread_id)
         return {"id": thread_id, "historyId": str(self.history_id), "messages": msgs}
+
+    def get_message(self, message_id):
+        return copy.deepcopy(self.messages[message_id])
+
+    def get_attachment(self, message_id, attachment_id):
+        return dict(self.attachments[attachment_id])
 
     def history_since(self, history_id, page_token=None):
         if int(history_id) < self.history_floor:
@@ -84,8 +94,12 @@ class FakeGmail:
             self.fail_next[name] -= 1
             raise RuntimeError(f"simulated failure in {name}")
 
+    refuse_star_types = False      # tests: act like a Gmail that does not take YELLOW_STAR, RED_CIRCLE... (D80)
+
     def _write_modify_messages(self, ids, add, remove):
         self._maybe_fail("modify")
+        if self.refuse_star_types and any(l.endswith(("_STAR", "_CIRCLE")) for l in [*add, *remove]):
+            raise RuntimeError("Gmail refused the change: Invalid label")
         for i in ids:
             labels = self.messages[i].setdefault("labelIds", [])
             for a in add:
@@ -105,6 +119,19 @@ class FakeGmail:
         self.messages[msg_id]["historyId"] = str(self.history_id)
         self.write_log.append(("trash", msg_id))
 
+    def _write_untrash_message(self, msg_id):
+        self._maybe_fail("untrash")
+        self.messages[msg_id]["labelIds"] = [l for l in self.messages[msg_id].get("labelIds", []) if l != "TRASH"]
+        self.history_id += 1
+        self.messages[msg_id]["historyId"] = str(self.history_id)
+        self.write_log.append(("untrash", msg_id))
+
+    def _write_delete_draft(self, draft_id):
+        self._maybe_fail("draft_delete")
+        self.drafts.pop(draft_id)
+        self.history_id += 1
+        self.write_log.append(("draft_delete", draft_id))
+
     def _write_create_draft(self, thread_id, to, cc, subject, body, in_reply_to, references):
         self._maybe_fail("draft")
         did = f"r-{next(self._ids)}"
@@ -119,7 +146,7 @@ class FakeGmail:
         self.write_log.append(("draft_update", draft_id))
         return draft_id
 
-    def _write_deliver(self, thread_id, to, cc, subject, body, in_reply_to, references):
+    def _write_deliver(self, thread_id, to, cc, subject, body, in_reply_to, references, files=()):
         self._maybe_fail("deliver")
         mid = f"out-{next(self._ids)}"
         last = max(int(m["internalDate"]) for m in self.messages.values() if m["threadId"] == thread_id)
@@ -129,6 +156,7 @@ class FakeGmail:
                                        {"name": "Cc", "value": ", ".join(cc)}, {"name": "Subject", "value": subject},
                                        {"name": "Message-ID", "value": f"<{mid}@fake.test>"},
                                        {"name": "In-Reply-To", "value": in_reply_to or ""}], "body": {"data": b64(body)}}})
+        self.sent_files[mid] = list(files)
         self.write_log.append(("send", mid, thread_id, tuple(to), tuple(cc), subject, body))
         return mid
 

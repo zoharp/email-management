@@ -1,4 +1,5 @@
 """Read-only sync: Gmail adapter -> SQLite. Never calls a write method."""
+import datetime as dt
 import hashlib
 import json
 import time
@@ -6,6 +7,7 @@ import time
 from .classify import FREEMAIL, classify_thread, domain, sender_key, subject_template
 from .db import Tx
 from .gmail.parse import parse_message
+from .shared_names import team_name
 
 
 def ensure_user(con, email: str, name: str | None = None) -> int:
@@ -67,11 +69,11 @@ class _Resolver:
                              "WHERE pe.email=? AND p.user_id=?", (email, self.user_id)).fetchone()
         if r:
             if name and name != email:   # first seen as a recipient (no name) -> take the real name from their own email
-                self.con.execute("UPDATE people SET name=? WHERE id=? AND name=key", (name, r[0]))
+                self.con.execute("UPDATE people SET name=? WHERE id=? AND name=key", (team_name(email, name) or name, r[0]))
             return r[0]
         org = self.org_for(email, create_org)
         self.con.execute("INSERT OR IGNORE INTO people(user_id,key,name,org_id) VALUES (?,?,?,?)",
-                         (self.user_id, email, name or email, org[0] if org else None))
+                         (self.user_id, email, team_name(email, name) or name or email, org[0] if org else None))
         pid = self.con.execute("SELECT id FROM people WHERE user_id=? AND key=?", (self.user_id, email)).fetchone()[0]
         self.con.execute("INSERT OR IGNORE INTO person_emails(person_id,email) VALUES (?,?)", (pid, email))
         return pid
@@ -138,12 +140,13 @@ def store_thread(con, mailbox_id, res: _Resolver, raw_thread: dict) -> str | Non
             body = m["body_text"] if not excluded else None
             cur = con.execute(
                 "INSERT INTO messages(mailbox_id,gmail_message_id,thread_id,internal_ms,direction,from_email,from_name,"
-                "to_emails,cc_emails,reply_to,subject,snippet,body_text,rfc_message_id,in_reply_to,person_id,is_bulk,words)"
-                " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "to_emails,cc_emails,reply_to,subject,snippet,body_text,rfc_message_id,in_reply_to,person_id,is_bulk,words,"
+                "attachments) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (mailbox_id, m["gmail_message_id"], tid, m["internal_ms"], m["direction"], m["from_email"], m["from_name"],
                  json.dumps(m["to_emails"]), json.dumps(m["cc_emails"]), m["reply_to"], m["subject"],
                  m["snippet"], body, m["rfc_message_id"], m["in_reply_to"], pid,
-                 int(bool(m["list_unsubscribe"] or m["list_id"])), len((m["body_text"] or "").split())))
+                 int(bool(m["list_unsubscribe"] or m["list_id"])), len((m["body_text"] or "").split()),
+                 json.dumps(m.get("attachments") or [])))
             if excluded:          # junk keeps no text, so no quoted text either
                 con.execute("DELETE FROM message_quotes WHERE mailbox_id=? AND gmail_message_id=?", (mailbox_id, m["gmail_message_id"]))
             else:
@@ -231,8 +234,17 @@ class HistoryExpired(Exception):
     """Gmail no longer has changes that far back (about a week): fall back to a date-window scan."""
 
 
-def changed_thread_ids(adapter, cursor: str) -> tuple[list[str], str]:
-    """Every conversation touched since `cursor` (new mail, label changes, deletions) and the new cursor."""
+HISTORY_KINDS = ("messagesAdded", "messagesDeleted", "labelsAdded", "labelsRemoved")
+
+
+def _noise(label_id: str) -> bool:
+    return label_id in ("UNREAD", "IMPORTANT") or label_id.startswith("CATEGORY_")
+
+
+def changed_thread_ids(adapter, cursor: str, last=None) -> tuple[list[str], str]:
+    """Every conversation touched since `cursor` (new mail, label changes, deletions) and the new cursor.
+    last: filled with each conversation's newest history record id (R229: a resumed update re-reads only those
+    that changed again after it read them)."""
     ids, token, new_cursor = [], None, cursor
     while True:
         page = adapter.history_since(cursor, token)
@@ -240,7 +252,18 @@ def changed_thread_ids(adapter, cursor: str) -> tuple[list[str], str]:
             raise HistoryExpired()
         new_cursor = page.get("historyId", new_cursor)
         for h in page.get("history", []):
-            for m in h.get("messages", []):
+            # Gmail: `messages` may miss changes, the typed lists are the ones to trust. A label change (archived, Trash,
+            # 0. Handled in Gmail) comes only in labelsAdded / labelsRemoved.
+            # Read / unread, Important and Gmail's own tabs change nothing the app shows: not re-read (else every email you
+            # open in Gmail would be read again).
+            typed = [x for k in HISTORY_KINDS for x in h.get(k, [])
+                     if not (k.startswith("labels") and all(_noise(l) for l in x.get("labelIds", [])))]
+            found = [x.get("message") or {} for x in typed]
+            if not any(k in h for k in HISTORY_KINDS):
+                found = list(h.get("messages", []))
+            for m in found:
+                if last is not None and m.get("threadId"):
+                    last[m["threadId"]] = max(last.get(m["threadId"], 0), int(h.get("id") or 0))
                 if m.get("threadId") and m["threadId"] not in ids:
                     ids.append(m["threadId"])
         token = page.get("nextPageToken")
@@ -248,30 +271,116 @@ def changed_thread_ids(adapter, cursor: str) -> tuple[list[str], str]:
             return ids, new_cursor
 
 
-def run_update(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_error=None) -> dict:
+def recheck_inbox(con, adapter, mailbox_id, res, skip=(), on_error=None) -> int:
+    """R226: the saved Inbox must match Gmail's Inbox now. Changes Gmail history never gave us (before 0.1.90, or a
+    cursor that skipped them) would keep a conversation you handled in Gmail on Review / Home for ever. One cheap list of
+    Gmail's Inbox (`in:inbox`, from the oldest saved Inbox email), then every saved conversation still marked Inbox that
+    Gmail no longer has there is read again (gone for good = loses INBOX). Returns how many were fixed. Never fails
+    the update: a failed list just skips the check."""
+    rows = con.execute(
+        "SELECT t.gmail_thread_id, MIN(m.internal_ms) FROM message_labels l JOIN messages m ON m.id=l.message_id "
+        "JOIN threads t ON t.id=m.thread_id WHERE t.mailbox_id=? AND l.label_id='INBOX' GROUP BY t.gmail_thread_id",
+        (mailbox_id,)).fetchall()
+    if not rows:
+        return 0
+    since = time.strftime("%Y/%m/%d", time.gmtime(min(r[1] or 0 for r in rows) / 1000 - 86400))
+    try:
+        in_gmail = set(adapter.iter_thread_ids(f"in:inbox after:{since}"))
+    except Exception as e:  # noqa: BLE001
+        if on_error:
+            on_error("inbox-check", e)
+        return 0
+    fixed = 0
+    for tid, _ in rows:
+        if tid in in_gmail or tid in skip:
+            continue
+        try:
+            store_thread(con, mailbox_id, res, adapter.get_thread(tid))
+        except Exception as e:  # noqa: BLE001
+            if not _is_not_found(e):
+                if on_error:
+                    on_error(tid, e)
+                continue
+            con.execute("DELETE FROM message_labels WHERE label_id='INBOX' AND message_id IN (SELECT m.id FROM messages m "
+                        "JOIN threads t ON t.id=m.thread_id WHERE t.mailbox_id=? AND t.gmail_thread_id=?)", (mailbox_id, tid))
+        fixed += 1
+    return fixed
+
+
+FIRST_LABEL = {0: "today", 7: "last 7 days", 30: "last 30 days", 90: "last 90 days", None: "all Inbox"}
+
+
+def inbox_first(adapter, ids, first_days, on_error=None) -> tuple[list[str], int]:
+    """R227: the changed conversations still in Gmail's Inbox in the period you look at on Review (today, last 7 days…,
+    None = all Inbox) come first, newest first, so your work is up to date in a minute; the rest follow, newest first.
+    Returns (ordered ids, how many are in the first part). A failed Inbox list keeps Gmail's order (newest first)."""
+    rest = list(reversed(ids))           # history lists oldest first
+    if first_days is False:
+        return rest, 0
+    q = "in:inbox"
+    if first_days is not None:
+        since = dt.date.today() - dt.timedelta(days=max(int(first_days), 0) + 1)   # a day spare for time zones
+        q += f" after:{since:%Y/%m/%d}"
+    try:
+        inbox = list(adapter.iter_thread_ids(q))
+    except Exception as e:  # noqa: BLE001
+        if on_error:
+            on_error("inbox-first", e)
+        return rest, 0
+    changed = set(ids)
+    first = [t for t in dict.fromkeys(inbox) if t in changed]
+    seen = set(first)
+    return first + [t for t in rest if t not in seen], len(first)
+
+
+def run_update(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_error=None, first_days=False,
+               on_phase=None) -> dict:
     """Refresh since the last scan: re-read only the conversations Gmail says changed (history API, 2 units/page).
     Raises HistoryExpired when there is no cursor or Gmail dropped it — the caller then scans by date."""
     mb = con.execute("SELECT history_cursor FROM mailboxes WHERE id=?", (mailbox_id,)).fetchone()
     if not mb or not mb[0]:
         raise HistoryExpired()
-    ids, new_cursor = changed_thread_ids(adapter, mb[0])
+    last = {}
+    ids, new_cursor = changed_thread_ids(adapter, mb[0], last)
+    # R229: an update stopped half-way (server restart, error, Google slow-down) goes on where it stopped
+    con.execute("DELETE FROM update_progress WHERE mailbox_id=? AND from_cursor!=?", (mailbox_id, mb[0]))
+    done = dict(con.execute("SELECT gmail_thread_id, history_id FROM update_progress WHERE mailbox_id=?", (mailbox_id,)))
+
+    def mark(tid, raw=None):
+        hid = int((raw or {}).get("historyId") or 0) or last.get(tid, 0)
+        con.execute("INSERT OR REPLACE INTO update_progress VALUES (?,?,?,?)", (mailbox_id, mb[0], tid, hid))
+    ids, n_first = inbox_first(adapter, ids, first_days, on_error)
+    if n_first and on_phase:
+        on_phase("update", f"Inbox, {FIRST_LABEL.get(first_days, f'last {first_days} days')} first")
     resolve_handled_label(con, mailbox_id, adapter)
     res = _Resolver(con, user_id, my_emails)
     known = {r[0] for r in con.execute("SELECT gmail_thread_id FROM threads WHERE mailbox_id=?", (mailbox_id,))}
     stats = {"changed": len(ids), "threads": 0, "new": 0, "updated": 0, "gone": 0, "kept": 0, "excluded": {},
-             "failed": 0, "skipped_known": 0, "started": time.time()}
-    for tid in ids:
+             "failed": 0, "skipped_known": 0, "resumed": 0, "started": time.time()}
+    for i, tid in enumerate(ids):
+        if on_phase and n_first and i == n_first:
+            on_phase("update", "Your Inbox is up to date · now the other changes")
+        if tid in done and done[tid] >= last.get(tid, 0):   # read by the stopped run, not changed since
+            stats["resumed"] += 1
+            stats["threads"] += 1
+            if progress:
+                progress(stats)
+            continue
         try:
             raw = adapter.get_thread(tid)
         except Exception as e:  # noqa: BLE001
-            if _is_not_found(e):            # deleted for good in Gmail
+            if _is_not_found(e):            # deleted for good in Gmail: out of the Inbox here too, so no screen shows it
                 stats["gone"] += 1
+                con.execute("DELETE FROM message_labels WHERE label_id='INBOX' AND message_id IN (SELECT m.id FROM messages m "
+                            "JOIN threads t ON t.id=m.thread_id WHERE t.mailbox_id=? AND t.gmail_thread_id=?)", (mailbox_id, tid))
+                mark(tid)
                 continue
             stats["failed"] += 1
             if on_error:
                 on_error(tid, e)
             continue
         if tid not in known and all("CHAT" in m.get("labelIds", []) for m in raw.get("messages", [])):
+            mark(tid, raw)
             continue
         try:
             ex = store_thread(con, mailbox_id, res, raw)
@@ -280,6 +389,7 @@ def run_update(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_e
             if on_error:
                 on_error(tid, e)
             continue
+        mark(tid, raw)
         stats["threads"] += 1
         stats["updated" if tid in known else "new"] += 1
         if ex:
@@ -288,9 +398,11 @@ def run_update(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_e
             stats["kept"] += 1
         if progress:
             progress(stats)
+    stats["inbox_fixed"] = recheck_inbox(con, adapter, mailbox_id, res, skip=set(ids), on_error=on_error)
     stats["repeat_older"] = collapse_repeats(con, mailbox_id, rules=res.rules)
     con.execute("UPDATE mailboxes SET sync_status='ok', last_sync_at=strftime('%Y-%m-%dT%H:%M:%SZ','now'), "
                 "history_cursor=? WHERE id=?", (new_cursor, mailbox_id))
+    con.execute("DELETE FROM update_progress WHERE mailbox_id=?", (mailbox_id,))
     stats["seconds"] = round(time.time() - stats.pop("started"), 1)
     return stats
 
@@ -313,9 +425,10 @@ def apply_rules(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_
         if ex in ("spam", "trash"):
             continue
         stats["checked"] += 1
-        msgs = con.execute("SELECT direction, from_email, subject FROM messages WHERE thread_id=? AND direction!='draft'",
-                           (tid,)).fetchall()
-        tr = {rules.treatment({"from_email": m[1], "subject": m[2]}) for m in msgs if m[0] == "in"} - {None}
+        msgs = con.execute("SELECT direction, from_email, subject, snippet, body_text FROM messages WHERE thread_id=? "
+                           "AND direction!='draft'", (tid,)).fetchall()
+        tr = {rules.treatment({"from_email": m[1], "subject": m[2], "snippet": m[3], "body_text": m[4]})
+              for m in msgs if m[0] == "in"} - {None}
         replied = any(m[0] == "out" for m in msgs)
         keep = bool(tr & {"keep", "important"})
         junk = bool(tr & {"junk", "trash"}) and not keep and not replied
@@ -327,6 +440,14 @@ def apply_rules(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_
             stats["to_kept"] += 1
         elif ex in REFETCH_ON_KEEP and (keep or (ex == "rule_junk" and not junk)):
             refetch.append(gid)
+    # Saved with a stub text (033, R161): read again so the full text is there, and find their charges again
+    stub = dict(con.execute("SELECT t.gmail_thread_id, t.id FROM reread_threads r JOIN threads t ON t.id=r.thread_id "
+                            "WHERE t.mailbox_id=? AND t.excluded IS NULL", (mailbox_id,)).fetchall())
+    if adapter is not None:
+        refetch += [g for g in stub if g not in refetch]
+        with Tx(con):
+            con.execute("DELETE FROM reread_threads WHERE thread_id IN (SELECT id FROM threads WHERE mailbox_id=?)",
+                        (mailbox_id,))
     if refetch and adapter is not None:
         res = _Resolver(con, user_id, my_emails)
         for gid in refetch:
@@ -337,6 +458,8 @@ def apply_rules(con, adapter, mailbox_id, user_id, my_emails, progress=None, on_
                 if on_error:
                     on_error(gid, e)
                 continue
+            if gid in stub:       # its charge was found in the stub text: find it again in the full text
+                con.execute("DELETE FROM charges WHERE thread_id=?", (stub[gid],))
             stats["refetched"] += 1
             stats["threads"] += 1
             if not ex:

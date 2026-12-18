@@ -416,6 +416,19 @@ def make_task(con, user_id, rid):
     return {"task_id": tid}
 
 
+def task_status(con, user_id, task_id, status) -> int:
+    """A Remind me task marked Done closes its reminder (Coming up → Done, off Home and the Review chip); opened
+    again (Open / Waiting) opens it again. Canceled leaves the reminder as it is: the date still matters (R211)."""
+    if status == "Done":
+        frm, to = "open", "done"
+    elif status in ("Open", "Waiting"):
+        frm, to = "done", "open"
+    else:
+        return 0
+    return con.execute("UPDATE reminders SET status=?, updated_at=strftime('%Y-%m-%dT%H:%M:%SZ','now') "
+                       "WHERE user_id=? AND task_id=? AND status=?", (to, user_id, task_id, frm)).rowcount
+
+
 def skip_like(con, user_id, rid) -> dict:
     """Don't find these again: this sender domain + kind. Dismisses the open ones already found."""
     r = get(con, user_id, rid)

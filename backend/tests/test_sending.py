@@ -1,4 +1,4 @@
-"""Send a reply (D69): allowed once in Settings, each email shown and approved, sent at most once, exactly as shown."""
+"""Send a reply (D70): allowed once in Settings, each email shown and approved, sent at most once, exactly as shown."""
 import base64
 import email
 import json
@@ -128,6 +128,35 @@ def test_bad_input_is_refused(env):
             _prep(env, **kw)
 
 
+def test_to_can_be_changed(env):
+    p = _prep(env, to=["New@Example.test"])                                     # R124: the sender is replaced
+    assert p["to"] == ["new@example.test"] and p["sender_left_out"] is True and p["goes_elsewhere"] is False
+    _go(env, p)
+    assert list(_sent(env)[0][3]) == ["new@example.test"]
+    assert _prep(env)["sender_left_out"] is False
+
+
+def test_reply_all_never_brings_a_removed_sender_back(env):
+    raw = env.gm.get_thread(GID)
+    for m in raw["messages"]:
+        m["payload"]["headers"] = [h for h in m["payload"]["headers"] if h["name"].lower() != "cc"]
+        m["payload"]["headers"].append({"name": "Cc", "value": "lee@example.test, new@example.test"})
+    gm = LiveLike(env.gm)
+    gm.get_thread = lambda gid: raw
+    p = _prep(env, gm, reply_all=True, to=["new@example.test"])
+    assert p["to"] == ["new@example.test"] and "lee@example.test" in p["cc"]
+    assert not {"dana.w@haldensurgical.test", "new@example.test"} & set(p["cc"])
+
+
+def test_changed_to_must_be_real_addresses(env):
+    for bad in ([], "a@b.test", ["Dana; evil@x.test"], ["a@b.test\nBcc: c@d.test"]):
+        with pytest.raises(ValueError):
+            _prep(env, to=bad)
+        with pytest.raises(ValueError):
+            actions.preview(env.con, env.gm, env.mid, [{"gmail_thread_id": GID, "action": "reply", "draft_body": "Hi", "to": bad,
+                                                        "eligible_message_id": _today(env)[GID]["eligible_message_id"]}], "me")
+
+
 def test_reply_to_elsewhere_is_flagged(env):
     raw = env.gm.get_thread(GID)
     for m in raw["messages"]:
@@ -220,6 +249,19 @@ def test_api(client):
     r = client.post("/api/send/approve", json={"id": p["id"], "confirm_token": p["confirm_token"], "body": "Other", "to": ["x@y.test"]})
     assert r.json()["status"] == "sent" and r.json()["to"] == p["to"]
     from app import main
-    assert main.S.adapter.write_log[-1][-1] == "Shown text"
+    assert main.S.adapter.write_log[-1][-1] == p["body"] and p["body"].startswith("Shown text" + chr(10) * 2 + "On ")
     top = client.get("/api/activity").json()[0]
     assert top["action"] == "send" and top["result"] == "done" and json.loads(top["target_ids"])
+
+
+def test_reply_keeps_the_conversation_under_it(env):
+    """R151: a reply carries the email it answers, quoted as Gmail does, and the earlier emails when that one has none."""
+    p = _prep(env, reply_all=True)
+    text, _, quote = p["body"].partition("\n\n")
+    assert text == "Hi Dana, yes." and quote.startswith("On ") and " wrote:\n> Can you give us a date" in quote
+    assert "> On " in quote and ">> The support account was disabled" in quote                   # nested, newest first
+    assert ">>> You will need the dedicated support account" in quote
+    assert quote.index("support account was disabled") < quote.index("Next step on our side")
+    _go(env, p)
+    (_, _, _, _, _, _, body), = _sent(env)
+    assert body == p["body"]                                                     # the quote is what was shown

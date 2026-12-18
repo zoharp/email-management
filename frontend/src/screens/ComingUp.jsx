@@ -6,6 +6,7 @@ import { go, Hint, Loading } from '../App.jsx'
 import { TopicTag } from '../TopicTag.jsx'
 import { ChargeTag } from '../ChargeTag.jsx'
 import { AddToTopic } from './Topics.jsx'
+import { useTopicAdded } from '../topicJobs.js'
 
 // Tasks → Coming up: dates found in mail (delivery, meeting, due, payment, renewal, travel) + reminders added by hand.
 // App state only: nothing here changes Gmail or the calendar.
@@ -98,6 +99,7 @@ function Person({ p }) {
 
 function Row({ r, today, set, act, reload, account }) {
   const [edit, setEdit] = useState(false); const [more, setMore] = useState(false); const [addTopic, setAddTopic] = useState(false)
+  useTopicAdded(r.gmail_thread_id, reload)
   const topics = r.topics || []
   const [icon, label] = KIND[r.kind] || KIND.other
   const late = (r.end_date || r.start_date) < today && r.status === 'open'
@@ -110,8 +112,9 @@ function Row({ r, today, set, act, reload, account }) {
         {tid ? <button className="subj" style={{ fontSize: 15 }} onClick={open} title="Open the email">{r.title}</button> : <b>{r.title}</b>}
         {r.source === 'manual' && <span className="tag" style={{ marginLeft: 6 }}>added by you</span>}
         {r.charge && <span style={{ marginLeft: 8 }}><ChargeTag c={r.charge} /></span>}
-        {topics.map((t) => <span key={t.key} style={{ marginLeft: 8 }}><TopicTag t={t} /></span>)}</span>
-      <span className="meta" style={{ whiteSpace: 'nowrap', ...(late ? { color: '#b3261e', fontWeight: 600 } : {}) }}>{span(r)}</span>
+        </span>
+      <span className="wt-side">{topics.length > 0 && <span className="topic-tags">{topics.map((t) => <TopicTag key={t.key} t={t} />)}</span>}
+        <span className="meta" style={{ whiteSpace: 'nowrap', ...(late ? { color: '#b3261e', fontWeight: 600 } : {}) }}>{span(r)}</span></span>
     </div>
     {r.gist && <div>{r.gist}</div>}
     {(r.sender || r.from_me || people.length > 0) && <div className="meta">

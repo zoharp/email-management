@@ -9,7 +9,7 @@ import traceback
 from pathlib import Path
 
 from .refresh import refresh, scan_earlier
-from . import charges, profiles, reminders
+from . import charges, profiles, reminders, sales, signatures
 from .sync import apply_rules
 
 
@@ -19,12 +19,14 @@ class SyncJob:
         own_con=False: make_con returns the app's shared connection (demo, in-memory) and it is not closed."""
         self.make_con, self.make_adapter, self.ids, self.on_done, self.errlog = make_con, make_adapter, ids, on_done, errlog
         self.own_con = own_con
+        self.first_days = 0   # R227: today's Inbox first until Review says otherwise
         self._lock = threading.Lock()
         self.state = {"running": False, "kind": None, "phase": "", "read": 0, "total": None, "new": 0, "failed": 0,
                       "note": "", "started_at": None, "finished_at": None, "last_result": None, "error": None, "trigger": None}
 
-    def start(self, trigger="button", wait=False, since=None) -> bool:
-        """trigger 'rules' = only re-apply the Playbook rules to saved mail (D42); others = refresh, then the rules."""
+    def start(self, trigger="button", wait=False, since=None, first_days=False) -> bool:
+        """first_days: Review's period, read first and remembered for the automatic updates (R227).
+        trigger 'rules' = only re-apply the Playbook rules to saved mail (D42); others = refresh, then the rules."""
         if not self._lock.acquire(blocking=False):
             if trigger == "rules":
                 self._rules_again = True   # the run in progress applies them once more at its end
@@ -32,6 +34,8 @@ class SyncJob:
                 self.state["queued_from"] = since.isoformat()   # starts by itself when the current run ends
                 return True
             return False
+        if first_days is not False:
+            self.first_days = first_days
         self._rules_again = False
         self._since = since   # trigger 'earlier': scan from this date back to the current start
         self.state.update(running=True, kind=None, phase="Starting", read=0, total=None, new=0, failed=0, note="",
@@ -74,7 +78,8 @@ class SyncJob:
                 stats = scan_earlier(con, gm, mid, uid, mine, self._since, progress=self._progress,
                                      on_error=self._on_error, on_phase=self._phase)
             else:
-                stats = refresh(con, gm, mid, uid, mine, progress=self._progress, on_error=self._on_error, on_phase=self._phase)
+                stats = refresh(con, gm, mid, uid, mine, progress=self._progress, on_error=self._on_error, on_phase=self._phase,
+                                first_days=self.first_days)
             self._phase("rules", "Applying your Playbook rules")
             while True:
                 ap = apply_rules(con, gm, mid, uid, mine, on_error=self._on_error)
@@ -86,7 +91,9 @@ class SyncJob:
                 tz = (con.execute("SELECT timezone FROM mailboxes WHERE id=?", (mid,)).fetchone() or ["America/New_York"])[0]
                 stats["reminders"] = reminders.find(con, mid, uid, tz or "America/New_York")
                 stats["charges"] = charges.find(con, mid, uid)
+                stats["sales"] = sales.find(con, mid, uid, {e.rsplit("@", 1)[-1] for e in mine})
                 stats["linkedin"] = profiles.find_linkedin(con, uid)
+                stats["signatures"] = signatures.find(con, uid, {e.rsplit("@", 1)[-1] for e in mine})
             except Exception as e:  # noqa: BLE001 — dates are a bonus; the scan itself succeeded
                 self._on_error("-", e)
             self.state["last_result"] = {k: stats.get(k) for k in

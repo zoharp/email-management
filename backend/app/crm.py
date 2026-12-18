@@ -5,6 +5,7 @@ message belongs to (merge, add / remove an email) also mark those conversations 
 """
 import re
 
+from .shared_names import team_name
 from .classify import FREEMAIL, domain
 from .db import Tx
 
@@ -14,7 +15,7 @@ CATEGORIES = ("customer", "prospect", "partner", "contractor", "supplier", "coll
 KIND_TO_CATEGORY = {"customer": "customer", "prospect": "prospect", "lead": "prospect", "partner": "partner",
                     "vendor": "supplier", "former": "customer", "internal": "colleague", "newsletter": "other"}
 ORG_KINDS = ("customer", "prospect", "lead", "vendor", "partner", "former", "internal", "newsletter", "unknown")
-PERSON_FIELDS = ("name", "role", "relationship", "importance", "notes", "instructions", "category", "phone")
+PERSON_FIELDS = ("name", "role", "relationship", "importance", "notes", "instructions", "category", "phone", "active")
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
@@ -97,6 +98,10 @@ def update_person(con, user_id, pid, body: dict):
             raise EditError(400, "category must be one of " + ", ".join(CATEGORIES) + " (or empty = from the company)")
     if "name" in body and not (body["name"] or "").strip():
         raise EditError(400, "Name is empty")
+    if "active" in body:                            # status (R189): active / not active
+        if body["active"] not in (True, False, 0, 1):
+            raise EditError(400, "active must be true or false")
+        body["active"] = int(body["active"])
     with Tx(con):
         for f in PERSON_FIELDS:
             if f in body:
@@ -153,7 +158,8 @@ def remove_email(con, user_id, pid, email: str) -> int:
         name = con.execute("SELECT from_name FROM messages WHERE from_email=? AND from_name IS NOT NULL ORDER BY internal_ms DESC LIMIT 1",
                            (email,)).fetchone()
         new = con.execute("INSERT INTO people(user_id,key,name,org_id) VALUES (?,?,?,?)",
-                          (user_id, key, (name[0] if name else None) or email, org[0] if org else None)).lastrowid
+                          (user_id, key, team_name(email, name[0] if name else None) or (name[0] if name else None) or email,
+                           org[0] if org else None)).lastrowid
         con.execute("INSERT INTO person_emails(person_id,email) VALUES (?,?)", (new, email))
         con.execute("UPDATE messages SET person_id=? WHERE from_email=? AND person_id=?", (new, email, pid))
         _recount_threads_for(con, emails=[email])
@@ -182,6 +188,7 @@ def merge(con, user_id, pid, into: int):
         for f, v in fields.items():
             con.execute(f"UPDATE people SET {f}=? WHERE id=?", (v, into))
         con.execute("UPDATE person_profiles SET person_id=? WHERE person_id=?", (into, pid))   # else deleted with the person
+        con.execute("UPDATE key_facts SET person_id=?, pos=pos+1000 WHERE person_id=?", (into, pid))   # kept, after theirs
         con.execute("DELETE FROM stat_rows WHERE person_id=?", (pid,))
         con.execute("DELETE FROM people WHERE id=?", (pid,))
         bump(con, user_id)
